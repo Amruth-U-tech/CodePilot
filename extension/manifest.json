@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "CodePilot AI",
+  "version": "1.0.0",
+  "description": "A Python learning workspace beside your lesson.",
+  "permissions": [
+    "sidePanel",
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open CodePilot"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "sandbox": {
+    "pages": [
+      "sandbox.html"
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:8765 ws://127.0.0.1:8765",
+    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'none'; child-src blob:; form-action 'none'; base-uri 'none'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAu4Y+BNazFuGFJl//er69g+ujgqZlTXN7yIXsM9tbuQp8yhpQF5k+1AbEYUadd/HhCCflHt5LjuN7sbXrVQz8o65pZ+z9KlsdIzdCj4/6Ptjyc0iIzCRwjjgFgUetYxOlBzeNWy0OQftTSFaXcfeDxnm4N3UuqkLbuPf1rkBl0JIgt0I1vUK02Ab542yXEXrKUNiFAH5QInJ2OIYNlUbCtVUtER8uTxr/YHZ30+a/fHtnXJ0MgJn6qGQQpUsrV+bwxVrV2FHJRqJgSgI7UOicnTZcxuW1SL2+D2i3D7GdAqlpItoDqZqVWZucbUslbYGiyOUWAUJWDqCz7vkmP9qnHwIDAQAB"
+}

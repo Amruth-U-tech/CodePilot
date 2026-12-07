@@ -1,0 +1,30 @@
+{
+  "name": "codepilot-extension",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "workspace": "node scripts/open-workspace.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/bundle-runtime.mjs",
+    "test": "vitest run --exclude **/*.spec.ts",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@codemirror/lang-python": "6.2.1",
+    "ajv": "8.20.0",
+    "codemirror": "6.0.1",
+    "pyodide": "0.27.7",
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/chrome": "0.0.317",
+    "@types/node": "22.15.30",
+    "@types/react": "19.2.2",
+    "@types/react-dom": "19.2.2",
+    "typescript": "5.8.3",
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
+  }
+}
