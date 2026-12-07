@@ -1,0 +1,65 @@
+import type {Packet,Session} from './client'
+import type {Result} from './sandbox/controller'
+export interface Run extends Result {id:string;revision:number;source:string;stdin:string;digest:string}
+export interface Card {id:string;turn:string;source:string;stdin:string;revision:number;dirty:boolean;runs:Run[];proposal?:string;pendingRun?:Omit<Run,'status'|'stdout'|'stderr'|'duration_ms'>}
+export interface Turn {id:string;question:string;answer:string;explanation:string;error:string;card?:Card;request?:{run_id:string;digest:string};done?:boolean}
+export interface Chat {id:string;title:string;session?:Session;seq:number;turns:Turn[];outbox?:Packet}
+export interface State {current:string;chats:Chat[]}
+export const uid=()=>crypto.randomUUID()
+// A revision is sealed once it is run or delivered by the assistant. The first edit after that opens
+// the next revision; further keystrokes stay in the same open revision.
+export function card(source='',turn=''):Card{return {id:uid(),turn,source,stdin:'',revision:1,dirty:source==='',runs:[]}}
+export function fresh():Chat{
+  const id=uid()
+  return {id,title:'New workspace',seq:0,turns:[{id:uid(),question:'',answer:'',error:'',explanation:'',card:card()}]}
+}
+export function event(chat:Chat,p:Packet){
+  if(!p.seq||p.seq<=chat.seq)return
+  chat.seq=p.seq
+  const turn=chat.turns.find(t=>t.id===p.turn_id)
+  if(!turn)return
+  if(chat.outbox?.turn_id===turn.id)delete chat.outbox
+  if(p.type==='assistant.delta')turn.answer+=p.payload.text
+  if(p.type==='explanation.delta')turn.explanation+=p.payload.text
+  if(p.type==='artifact.ready'){
+    if(turn.card)turn.card.proposal=p.payload.source
+    else turn.card=card(p.payload.source,turn.id)
+  }
+  if(p.type==='run.requested')turn.request={run_id:p.payload.run_id,digest:p.payload.digest}
+  if(p.type==='error')turn.error=p.payload.text
+  if(p.type==='turn.done')turn.done=true
+}
+export function changeSource(c:Card,value:string){
+  if(c.source===value)return
+  if(!c.dirty){c.revision++;c.dirty=true}
+  c.source=value
+}
+export function seal(c:Card){c.dirty=false}
+export function applyProposal(c:Card){
+  if(c.proposal===undefined)return
+  c.source=c.proposal;c.revision++;c.dirty=false
+  delete c.proposal
+}
+export function remember(c:Card,r:Run){if(!c.runs.some(x=>x.id===r.id))c.runs=[...c.runs.slice(-9),r]}
+export function trim(state:State){
+  const size=()=>new TextEncoder().encode(JSON.stringify(state)).length
+  while(size()>2*1024*1024){
+    const victim=state.chats.flatMap(c=>c.turns).map(t=>t.card).find(c=>c?.runs.length)
+    if(!victim)throw Error('Workspace storage is full. End an older conversation to save new edits.')
+    victim.runs.shift()
+  }
+}
+export async function restore():Promise<State>{
+  const saved=(await chrome.storage.session.get('codepilot')).codepilot as State|undefined
+  if(saved?.chats.some(c=>c.id===saved.current)){
+    for(const chat of saved.chats)for(const t of chat.turns){
+      if(t.card?.pendingRun){
+        remember(t.card,{...t.card.pendingRun,status:'cancelled',stdout:'',stderr:'Panel closed before execution finished.',duration_ms:0})
+        delete t.card.pendingRun
+      }
+    }
+    await chrome.storage.session.set({codepilot:saved})
+    return saved
+  }
+  const chat=fresh();return {current:chat.id,chats:[chat]}
+}
