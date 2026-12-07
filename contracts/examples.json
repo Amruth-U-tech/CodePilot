@@ -1,0 +1,22 @@
+{
+  "valid": {
+    "v": 1,
+    "type": "resume",
+    "event_id": "e1",
+    "session_id": "s1",
+    "turn_id": "t1",
+    "payload": {
+      "after": 0
+    }
+  },
+  "invalid": {
+    "v": 1,
+    "type": "resume",
+    "event_id": "e1",
+    "session_id": "s1",
+    "turn_id": "t1",
+    "payload": {
+      "after": -1
+    }
+  }
+}
