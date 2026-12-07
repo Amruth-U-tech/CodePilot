@@ -1,0 +1,1 @@
+Read PROJECT_BLUEPRINT.md and docs/release-record.md before edits. Match each change to the phase, owner and acceptance check. Run Python only inside the browser sandbox after an explicit Run gesture. Never send secrets to the guest or hosted model.
