@@ -1,0 +1,27 @@
+name: CodePilot checks
+on: [push, pull_request]
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.13'
+      - run: uv sync --project backend --locked --python 3.12
+      - run: uv run --locked pytest -q
+        working-directory: backend
+      - run: npm ci && npm test && npm run build && npx playwright install --with-deps chromium && xvfb-run -a npm run test:e2e
+        working-directory: extension
+        env:
+          CODEPILOT_BROWSER_CHANNEL: chromium
+      - run: cp .env.example .env && docker compose up --build --wait && curl --fail http://127.0.0.1:8765/healthz
+      - if: always()
+        run: docker compose down
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codepilot-extension
+          path: extension/dist
