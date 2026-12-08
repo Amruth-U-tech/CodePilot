@@ -1,0 +1,23 @@
+import {expect} from '@playwright/test'
+import {test} from './browser'
+test('connect, generate, edit, execute and explain the observed revision',async({panel})=>{
+  await panel.getByRole('button',{name:'Connect backend for AI chat'}).click()
+  await panel.getByLabel('Backend pairing code').fill('browser-test-only')
+  await panel.getByRole('button',{name:'Connect',exact:true}).click()
+  await expect(panel.getByRole('button',{name:'Connected',exact:true})).toBeVisible()
+  await panel.getByLabel('Message',{exact:true}).fill('Solve the linked list examples')
+  await panel.getByRole('button',{name:'Send',exact:true}).click()
+  const c=panel.locator('.workspace').nth(1)
+  await expect(c.getByLabel('Source',{exact:true})).toContainText('def linked')
+  await expect(c.locator('.resulthead')).toContainText('Ready')
+  await c.getByRole('button',{name:'Run',exact:true}).click()
+  await expect(c.getByLabel('Run history')).toBeVisible({timeout:95000})
+  expect(await c.locator('.resulthead [role=status]').innerText(),await c.locator('.result').innerText()).toBe('completed')
+  await expect(c.getByLabel('Standard output')).toContainText('PASS [8, 9, 9, 9, 0, 0, 0, 1]')
+  await c.getByLabel('Source',{exact:true}).fill("print(input().upper())")
+  await c.getByLabel('Input',{exact:true}).fill('learner')
+  await c.getByRole('button',{name:'Run',exact:true}).click()
+  await expect(c.getByLabel('Standard output')).toHaveText('LEARNER\n')
+  await c.getByRole('button',{name:'Explain this run'}).click()
+  await expect(panel.locator('.explanation')).toContainText('LEARNER')
+})
