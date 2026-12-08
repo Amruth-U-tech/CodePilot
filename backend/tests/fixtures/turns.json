@@ -1,0 +1,24 @@
+{
+  "standard": {
+    "message": "Here is a runnable Python example.",
+    "language": "python",
+    "source": "print('Hello from Python')"
+  },
+  "repair": {
+    "message": "This revision fixes the division.",
+    "language": "python",
+    "source": "print(4 / 2)"
+  },
+  "error": {
+    "message": "Inspect this example and run it.",
+    "language": "python",
+    "source": "print(4 / 0)"
+  },
+  "linked": {
+    "message": "Compare each linked-list result with the expected digits.",
+    "language": "python",
+    "source": "class Node:\n    def __init__(self, value=0, next=None):\n        self.value = value\n        self.next = next\n\ndef linked(digits):\n    head = None\n    for digit in reversed(digits):\n        head = Node(digit, head)\n    return head\n\ndef add(left, right):\n    head = tail = Node()\n    carry = 0\n    while left or right or carry:\n        value = carry\n        if left:\n            value += left.value\n            left = left.next\n        if right:\n            value += right.value\n            right = right.next\n        carry, digit = divmod(value, 10)\n        tail.next = Node(digit)\n        tail = tail.next\n    return head.next\n\nfor a, b, expected in [([2,4,3],[5,6,4],[7,0,8]),([0],[0],[0]),([9]*7,[9]*4,[8,9,9,9,0,0,0,1])]:\n    node, digits = add(linked(a), linked(b)), []\n    while node:\n        digits.append(node.value)\n        node = node.next\n    assert digits == expected, (digits, expected)\n    print(\"PASS\", digits)\n"
+  },
+  "fenced": "Here is the program you asked for.\n```json\n{\"message\": \"This program prints the total.\", \"language\": \"python\", \"source\": \"print(sum([19, 23]))\"}\n```\nRun it when ready.",
+  "malformed": "{\"message\": \"Draft\", \"language\": \"python\", \"source\": print(1)}"
+}
