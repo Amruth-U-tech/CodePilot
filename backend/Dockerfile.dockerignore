@@ -1,0 +1,8 @@
+**
+!contracts/
+!contracts/events.v1.json
+!backend/
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app/
+!backend/app/*.py
