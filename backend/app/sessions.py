@@ -30,6 +30,10 @@ class Session:
     pending: dict = field(default_factory=dict)
     graph: object = field(default_factory=build_graph)
     closed: bool = False
+    # The learner's own model key for this session only (memory, never persisted or logged).
+    byok: dict | None = field(default=None, repr=False)
+    # Who opened the session (best-effort client address) for free-quota accounting.
+    client: str = ""
 
     def ticket(self):
         self.tickets = {k:v for k,v in self.tickets.items() if v>monotonic()}
@@ -75,6 +79,7 @@ class Session:
         self.events.clear()
         self.history.clear()
         self.pending.clear()
+        self.byok = None
         self.graph = None
 
 registry: dict[str,Session] = {}

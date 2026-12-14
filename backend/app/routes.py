@@ -1,14 +1,17 @@
 import asyncio
 import json
 import logging
-import os
 import secrets
 from time import monotonic
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from jsonschema import ValidationError
 from langgraph.types import Command
+from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ValidationError as BodyError
+from . import config, quota
 from .config import ORIGIN
 from .protocol import validate
 from . import model as provider
@@ -17,6 +20,29 @@ from .sessions import Session, registry, purge
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
+MESSAGE_LIMIT = 400000
+FREE_LIMIT = ("You've used today's free AI messages. Add your own free API key in Settings "
+              "to keep going (it takes a minute). Writing and running code still works.")
+
+
+class OwnKey(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    provider: Literal["gemini", "openrouter", "huggingface"]
+    key: str = Field(min_length=8, max_length=400, pattern=r"^[\x21-\x7e]+$")
+    model: str | None = Field(default=None, max_length=120, pattern=r"^[A-Za-z0-9._:/@-]+$")
+
+
+class SessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    byok: OwnKey | None = None
+
+
+def client_of(headers, peer) -> str:
+    """Best-effort client address; behind a hosting proxy the first forwarded hop."""
+    forwarded = headers.get("x-forwarded-for", "") if config.public_mode() else ""
+    return (forwarded.split(",")[0].strip() or (peer.host if peer else "") or "unknown")[:64]
+
+
 def authorized(header,secret):
     return bool(secret) and secrets.compare_digest(header.encode(),("Bearer "+secret).encode())
 
@@ -31,12 +57,24 @@ def session_for(request, sid):
 @router.post("/v1/sessions",status_code=201)
 async def create(request:Request):
     purge()
-    if request.headers.get("origin") != ORIGIN or not authorized(request.headers.get("authorization",""),os.getenv("CODEPILOT_PAIRING_SECRET","")):
+    if request.headers.get("origin") != ORIGIN:
+        raise HTTPException(403,"Check the extension ID")
+    if not config.public_mode() and not authorized(request.headers.get("authorization",""),config.pairing_secret()):
         raise HTTPException(403,"Check the extension ID and pairing code")
-    if len(registry)>=12: raise HTTPException(429,"End an unused conversation")
-    s=Session()
+    raw = await request.body()
+    try:
+        body = SessionRequest.model_validate_json(raw) if raw.strip() else SessionRequest()
+    except BodyError:
+        # Never echo the submitted values: they may contain an API key.
+        raise HTTPException(422,"Invalid session settings. Check the API key provider, key and model name.") from None
+    client = client_of(request.headers, request.client)
+    if len(registry)>=config.max_sessions(): raise HTTPException(429,"The server is busy. Try again shortly.")
+    if config.public_mode() and not quota.allow_session(client):
+        raise HTTPException(429,"Too many new conversations. Try again later.")
+    s=Session(client=client)
+    s.byok=body.byok.model_dump() if body.byok else None
     registry[s.id]=s
-    return {"session_id":s.id,"token":s.token,"ticket":s.ticket()}
+    return {"session_id":s.id,"token":s.token,"ticket":s.ticket(),"own_key":bool(s.byok)}
 
 @router.post("/v1/sessions/{sid}/tickets")
 async def ticket(sid:str,request:Request):
@@ -50,24 +88,41 @@ async def close(sid:str,request:Request):
     return Response(status_code=204)
 
 PROVIDER_ERRORS = {
-    401: "Hugging Face rejected HF_TOKEN. Create a new token with Inference Providers permission.",
-    402: "Hugging Face Inference Providers credits are used up. Add pre-paid credits or PRO on huggingface.co, then try again.",
-    403: "This Hugging Face token cannot call Inference Providers. Enable that permission on the token.",
-    404: "The configured model is not available through Hugging Face Inference Providers.",
-    429: "Hugging Face rate limit reached. Wait a moment and try again.",
+    401: "The AI provider rejected the API key. Check your key in Settings (or the server's .env).",
+    402: "The AI provider account has no credits left. Add credit, use a different key in Settings, or try again later.",
+    403: "This API key is not allowed to use the selected model. Check the key's permissions or the model in Settings.",
+    404: "The selected model is not available from this provider. Check the model name in Settings.",
+    429: "The AI provider's rate limit was reached. Wait a moment and try again.",
 }
 
 def failure_message(exc):
     """Learner-facing text. Never includes provider response bodies or credentials."""
-    if isinstance(exc,NoModelAvailable): return NO_MODEL
     if isinstance(exc,TimeoutError): return "The model took too long to answer. Try again."
     status = getattr(exc,"status_code",None)
     if status in PROVIDER_ERRORS: return PROVIDER_ERRORS[status]
-    if isinstance(status,int) and status>=500: return "The Hugging Face provider is unavailable right now. Try again later."
+    if isinstance(status,int) and status>=500: return "The AI provider is unavailable right now. Try again later."
+    if isinstance(exc,NoModelAvailable): return NO_MODEL
     return "Inference failed. Check model access, provider availability and the response format."
+
+def turn_routing(s):
+    """Decide whose keys answer this turn: (server_keys_allowed, refusal_message)."""
+    if s.byok:
+        return False, ""
+    if config.public_mode():
+        return (True, "") if quota.take(s.client) else (False, FREE_LIMIT)
+    return True, ""
 
 async def invoke(s,turn,value):
     started = monotonic()
+    server_keys, refusal = turn_routing(s)
+    if refusal:
+        await s.emit(turn,"error",{"text":refusal})
+        await s.emit(turn,"turn.done",{})
+        s.pending.clear()
+        s.active=""
+        return
+    credentials = provider.CREDENTIALS.set(s.byok)
+    keys = provider.SERVER_KEYS.set(server_keys)
     said = {"assistant.delta":[],"explanation.delta":[],"artifact.ready":[]}
     async def emit(kind,payload):
         if kind in said:
@@ -87,6 +142,8 @@ async def invoke(s,turn,value):
                 s.history.append({label:text[:2048]})
         await emit("turn.done",{})
         s.active=""
+        provider.CREDENTIALS.reset(credentials)
+        provider.SERVER_KEYS.reset(keys)
         log.info("Agent turn %s finished in %d ms (provider: %s)",turn,round((monotonic()-started)*1000),
                  getattr(provider.model,"last_provider","") or "none")
 
@@ -105,11 +162,15 @@ async def dispatch(s,event):
             return
         if any(len(p[field].encode("utf-8"))>limit for field,limit in (("text",8192),("context",8192),("source",65536),("evidence",65536))):
             raise ValueError("UTF-8 payload limit exceeded")
+        prompt={field:p[field] for field in ("text","context","source","mode","evidence")}
+        prompt["style"]=p.get("style","detailed")
+        # The panel owns long-term chat history and memory; older clients rely on the server's short history.
+        history=p["history"] if "history" in p else list(s.history)
+        memory=p.get("memory",[])
         s.start_turn(turn)
         s.active=turn
-        history=list(s.history)
         s.history.append({"learner":p["text"][:2048]})
-        s.task=asyncio.create_task(invoke(s,turn,{"prompt":p,"history":history,"repaired":False}))
+        s.task=asyncio.create_task(invoke(s,turn,{"prompt":prompt,"history":history,"memory":memory,"repaired":False}))
     elif kind=="run.result":
         if p["status"] not in {"completed","python_error","timed_out","cancelled","output_limit","resource_limit","runtime_unavailable"}:
             raise ValueError("Unknown terminal status")
@@ -136,7 +197,7 @@ async def socket(ws:WebSocket,sid:str):
     await ws.accept()
     async def read():
         raw=await ws.receive_text()
-        if len(raw.encode())>180000: raise ValueError("Message too large")
+        if len(raw.encode())>MESSAGE_LIMIT: raise ValueError("Message too large")
         return json.loads(raw)
     async def send_after(cursor):
         while not s.closed:

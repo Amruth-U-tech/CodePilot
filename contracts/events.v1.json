@@ -15,7 +15,8 @@
         "artifact.ready",
         "run.requested",
         "turn.done",
-        "error"
+        "error",
+        "memory.saved"
       ]
     },
     "event_id": {
@@ -86,6 +87,48 @@
               "evidence": {
                 "type": "string",
                 "maxLength": 65536
+              },
+              "style": {
+                "enum": [
+                  "quick",
+                  "detailed",
+                  "teach"
+                ]
+              },
+              "history": {
+                "type": "array",
+                "maxItems": 24,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "enum": [
+                        "learner",
+                        "assistant",
+                        "code",
+                        "run",
+                        "explanation"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxLength": 4000
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "memory": {
+                "type": "array",
+                "maxItems": 30,
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                }
               }
             },
             "required": [
@@ -358,6 +401,36 @@
             },
             "required": [
               "text"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "memory.saved"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "string",
+                  "maxLength": 300
+                }
+              }
+            },
+            "required": [
+              "items"
             ],
             "additionalProperties": false
           }

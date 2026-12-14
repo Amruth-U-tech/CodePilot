@@ -18,7 +18,14 @@ export function Workspace({card:c,save,run,stop,review,progress,connected,notice
       EditorView.updateListener.of(update=>{if(update.docChanged){changeSource(c,update.state.doc.toString());save()}})
     ]})
     editor.current=view
-    return ()=>{editor.current=null;view.destroy()}
+    // A card created off-screen (below a long streamed answer) can be measured with stale
+    // line heights; re-measure when it scrolls into view, resizes or fonts finish loading.
+    const remeasure=()=>view.requestMeasure()
+    const seen=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))remeasure()})
+    const sized=new ResizeObserver(remeasure)
+    seen.observe(host.current);sized.observe(host.current)
+    void document.fonts?.ready.then(remeasure)
+    return ()=>{seen.disconnect();sized.disconnect();editor.current=null;view.destroy()}
   },[c.id])
   useEffect(()=>{
     const view=editor.current

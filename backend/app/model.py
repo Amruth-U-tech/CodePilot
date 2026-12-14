@@ -1,18 +1,21 @@
 """Hosted inference through LangChain with ordered fallbacks.
 
-Order: Hugging Face (primary) -> Google Gemini -> OpenRouter. Every provider exposes
-an OpenAI-compatible chat-completions endpoint, so one LangChain ChatOpenAI
-integration serves all three; only the base URL, key and model differ.
-A provider without a key is skipped. If no provider answers, NoModelAvailable is
-raised and the learner keeps the local editor and Python runner.
+Order: the learner's own key (BYOK) when given, otherwise the server's providers:
+Hugging Face (primary) -> Google Gemini -> OpenRouter. Every provider exposes an
+OpenAI-compatible chat-completions endpoint, so one LangChain ChatOpenAI integration
+serves all of them; only the base URL, key and model differ. A provider without a key
+is skipped. If no provider answers, NoModelAvailable is raised and the learner keeps
+the local editor and Python runner.
 
-Keys are read from the backend environment (loaded from the ignored .env) at call
-time and are never logged, returned to clients or sent to the Python guest.
+Server keys are read from the backend environment (loaded from the ignored .env).
+A learner's own key arrives with their session, lives only in process memory for that
+session and is never logged, stored, returned to clients or sent to the Python guest.
 """
 import json
 import logging
 import os
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
 import httpx
 import openai
@@ -28,7 +31,7 @@ ROUTER = "https://router.huggingface.co/v1"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai/"
 OPENROUTER = "https://openrouter.ai/api/v1"
 NO_MODEL = ("No AI model is available right now. You can still write, edit and run "
-            "your own Python code in the editor.")
+            "your own Python code in the editor, or add your own API key in Settings.")
 log = logging.getLogger("uvicorn.error")
 
 PROMPT = ChatPromptTemplate.from_messages([
@@ -40,9 +43,17 @@ PROMPT = ChatPromptTemplate.from_messages([
 # connection failures and timeouts. A malformed reply is handled by the agent instead.
 SWITCH = (openai.APIError, httpx.HTTPError, TimeoutError)
 
+# Per-turn routing, set by the route handler for the task that runs one agent turn.
+# CREDENTIALS: the learner's own key {"provider","key","model"} or None.
+# SERVER_KEYS: whether the server's own provider keys may answer this turn.
+CREDENTIALS: ContextVar[dict | None] = ContextVar("codepilot_credentials", default=None)
+SERVER_KEYS: ContextVar[bool] = ContextVar("codepilot_server_keys", default=True)
+
 
 class NoModelAvailable(RuntimeError):
-    pass
+    def __init__(self, message: str = NO_MODEL, status: int | None = None):
+        super().__init__(message)
+        self.status_code = status
 
 
 @dataclass(frozen=True)
@@ -51,13 +62,22 @@ class Provider:
     base_url: str
     key_env: str
     model: str
+    secret: str = field(default="", repr=False, compare=False)
 
     def key(self) -> str:
-        return os.getenv(self.key_env, "").strip()
+        return self.secret or os.getenv(self.key_env, "").strip()
 
 
 def hf_model_id() -> str:
     return config.MODEL if config.PROVIDER == "auto" else f"{config.MODEL}:{config.PROVIDER}"
+
+
+# Providers a learner may bring a key for: name -> (base URL, default model).
+BYOK = {
+    "gemini": (GEMINI, lambda: config.GEMINI_MODEL),
+    "openrouter": (OPENROUTER, lambda: config.OPENROUTER_MODEL),
+    "huggingface": (ROUTER, hf_model_id),
+}
 
 
 def providers() -> list[Provider]:
@@ -68,15 +88,31 @@ def providers() -> list[Provider]:
     ]
 
 
-def configured() -> list[Provider]:
+def server_configured() -> list[Provider]:
     return [p for p in providers() if p.key()]
 
 
+def learner_provider(credentials: dict | None) -> Provider | None:
+    if not credentials or credentials.get("provider") not in BYOK or not credentials.get("key"):
+        return None
+    base, default_model = BYOK[credentials["provider"]]
+    return Provider("byok-" + credentials["provider"], base, "", credentials.get("model") or default_model(),
+                    secret=credentials["key"])
+
+
+def configured() -> list[Provider]:
+    """Providers for the current turn, in the order they are tried."""
+    own = learner_provider(CREDENTIALS.get())
+    if own:
+        return [own]
+    return server_configured() if SERVER_KEYS.get() else []
+
+
 def chat_model(provider: Provider, streaming: bool) -> ChatOpenAI:
-    extra = {"default_headers": {"X-Title": "CodePilot"}} if provider.name == "openrouter" else {}
+    extra = {"default_headers": {"X-Title": "CodePilot"}} if provider.base_url == OPENROUTER else {}
     return ChatOpenAI(
         model=provider.model, base_url=provider.base_url, api_key=SecretStr(provider.key()),
-        temperature=0.2, max_tokens=2400, timeout=30, max_retries=0,
+        temperature=0.3, max_tokens=8192, timeout=45, max_retries=0,
         streaming=streaming, stream_usage=False, use_responses_api=False, **extra,
     )
 
@@ -96,6 +132,7 @@ def note_failure(provider: Provider, error: Exception):
     status = getattr(error, "status_code", None)
     log.warning("Provider %s unavailable (%s%s); trying the next one", provider.name,
                 type(error).__name__, f" {status}" if status else "")
+    return status
 
 
 class HostedModel:
@@ -107,17 +144,19 @@ class HostedModel:
 
     async def _complete(self, item: dict) -> str:
         values = prompt_values(item["instruction"], item["data"])
+        status = None
         for provider in configured():
             try:
                 reply = text_of(await (PROMPT | chat_model(provider, False)).ainvoke(values))
                 self.last_provider = provider.name
                 return reply
             except SWITCH as error:
-                note_failure(provider, error)
-        raise NoModelAvailable(NO_MODEL)
+                status = note_failure(provider, error)
+        raise NoModelAvailable(NO_MODEL, status)
 
     async def stream(self, instruction: str, data: dict):
         values = prompt_values(instruction, data)
+        status = None
         for provider in configured():
             started = False
             try:
@@ -131,8 +170,8 @@ class HostedModel:
                 if started:
                     # Text already reached the learner; switching would mix two answers.
                     raise
-                note_failure(provider, error)
-        raise NoModelAvailable(NO_MODEL)
+                status = note_failure(provider, error)
+        raise NoModelAvailable(NO_MODEL, status)
 
 
 model = HostedModel()

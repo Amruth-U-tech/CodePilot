@@ -11,14 +11,18 @@ from app.main import app
 class FixtureModel:
     def __init__(self):
         self.generate=RunnableLambda(self.respond)
+        self.seen=[]
 
     def respond(self,item):
         samples=json.loads((Path(__file__).parent/"fixtures/turns.json").read_text())
         data=item["data"]
         if "format_error" in data:
             return json.dumps(samples["standard"])
-        key=("repair" if "previous" in data else "error" if "failure" in data["text"] else "linked" if "linked" in data["text"]
-             else "fenced" if "fenced" in data["text"] else "malformed" if "malformed" in data["text"] else "standard")
+        self.seen.append(data)
+        text=data["text"]
+        key=("repair" if "previous" in data else "error" if "failure" in text else "linked" if "linked" in text
+             else "fenced" if "fenced" in text else "malformed" if "malformed" in text
+             else "remember" if "remember" in text else "visual" if "diagram" in text else "standard")
         sample=samples[key]
         return sample if isinstance(sample,str) else json.dumps(sample)
 

@@ -13,7 +13,7 @@ from .prompts import GENERATE, REVIEW
 from .tools import Artifact, make_artifact
 
 ONLY_PYTHON = "Only Python code can be executed at the moment."
-REPLY_LIMIT = 20000
+REPLY_LIMIT = 60000
 PARAGRAPH = "\n\n"
 OTHER_LANGUAGE = re.compile(
     r"\b(run|execute|compile)\s+(?:(?:this|my|some|the|in)\s+)*(?:c\+\+|java\b|javascript\b|rust\b|ruby\b|go\b|c#)", re.I)
@@ -22,6 +22,7 @@ OTHER_LANGUAGE = re.compile(
 class State(TypedDict, total=False):
     prompt: dict
     history: list
+    memory: list
     artifact: dict
     request: dict
     result: dict
@@ -29,12 +30,19 @@ class State(TypedDict, total=False):
     branch: str
 
 
-def json_text(raw: str) -> str:
-    """Strip a Markdown fence or surrounding prose from a model reply."""
-    fenced = re.search(r"```(?:json)?\s*(.*?)(?:```|$)", raw, re.S)
-    body = fenced.group(1) if fenced else raw
-    start = body.find("{")
-    return body[start:] if start >= 0 else body
+def json_text(raw: str, complete: bool = True) -> str:
+    """Strip prose or a ```json wrapper around the reply's JSON object.
+
+    Fences *inside* the JSON (e.g. a ```mermaid diagram in the message) must survive,
+    so only text before the first "{" and, for a finished reply, after the last "}"
+    is removed.
+    """
+    start = raw.find("{")
+    if start < 0:
+        return raw
+    body = raw[start:]
+    end = body.rfind("}")
+    return body[:end + 1] if complete and end >= 0 else body
 
 
 def parse_artifact(raw: str) -> Artifact:
@@ -48,7 +56,7 @@ def parse_artifact(raw: str) -> Artifact:
 
 def partial_message(raw: str) -> str:
     try:
-        value = parse_partial_json(json_text(raw))
+        value = parse_partial_json(json_text(raw, complete=False))
     except Exception:
         return ""
     message = value.get("message") if isinstance(value, dict) else None
@@ -89,7 +97,8 @@ def build_graph():
 
     async def draft(state: State, config: RunnableConfig):
         emit = config["configurable"]["emit"]
-        data = {**state["prompt"], "history": state.get("history", [])}
+        data = {**state["prompt"], "history": state.get("history", []),
+                "learner_memory": state.get("memory", [])}
         if state.get("repaired"):
             data.update(previous=state["artifact"]["source"], observed=state["result"])
         elif data["mode"] in ("explain", "review"):
@@ -99,6 +108,8 @@ def build_graph():
             await emit("assistant.delta", {"text": ONLY_PYTHON})
             return {"branch": "done"}
         answer = await generate(data, emit)
+        if answer.remember:
+            await emit("memory.saved", {"items": answer.remember})
         if answer.language != "python":
             return {"branch": "done"}
         artifact = make_artifact.invoke({"source": answer.source})
@@ -121,7 +132,8 @@ def build_graph():
 
     async def review(state: State, config: RunnableConfig):
         await explain({"source": state["artifact"]["source"], "observed": state["result"],
-                       "question": state["prompt"]["text"], "history": state.get("history", [])},
+                       "question": state["prompt"]["text"], "style": state["prompt"].get("style", "detailed"),
+                       "history": state.get("history", []), "learner_memory": state.get("memory", [])},
                       config["configurable"]["emit"], PARAGRAPH if state.get("repaired") else "")
         repair = state["result"]["status"] == "python_error" and not state.get("repaired")
         return {"branch": "repair" if repair else "done", "repaired": True}

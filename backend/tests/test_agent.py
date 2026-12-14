@@ -56,6 +56,20 @@ def test_live_provider_artifact(name):
     artifact=parse_artifact(raw)
     assert artifact.language=="python" and "19" in artifact.source and "23" in artifact.source
 
+def test_fences_inside_the_message_survive_parsing_and_streaming(monkeypatch):
+    # Regression: a ```mermaid block inside the JSON message used to be mistaken for the
+    # reply's wrapper fence, breaking parsing and triggering a needless retry.
+    fixture=FixtureModel()
+    monkeypatch.setattr(provider,"model",fixture)
+    events=run_scenario("solve","show it as a diagram")
+    text="".join(p["text"] for k,p in events if k=="assistant.delta")
+    assert "```mermaid" in text and text.endswith("```")
+    assert "Here is a runnable Python example." not in text
+    assert not any("format_error" in seen for seen in fixture.seen)
+    from app.agent import parse_artifact
+    wrapped='Sure:\n```json\n{"message":"a\\n```mermaid\\ngraph LR\\n```","language":"text","source":""}\n```'
+    assert parse_artifact(wrapped).message.endswith("```")
+
 KEYS=("HF_TOKEN","GEMINI_API_KEY","OPENROUTER_API_KEY")
 
 def keys(monkeypatch,**present):

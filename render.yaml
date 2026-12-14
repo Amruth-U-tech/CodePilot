@@ -1,0 +1,33 @@
+# Render Blueprint: hosted CodePilot API for prototype testers (free plan).
+# Deploy: Render dashboard -> New -> Blueprint -> pick this repository.
+# Secrets marked sync:false are typed into the dashboard, never committed.
+services:
+  - type: web
+    name: codepilot-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: CODEPILOT_PUBLIC_MODE
+        value: "1"
+      - key: CODEPILOT_FREE_MESSAGES_PER_DAY
+        value: "10"
+      - key: CODEPILOT_FREE_GLOBAL_PER_DAY
+        value: "200"
+      - key: HF_MODEL_ID
+        value: Qwen/Qwen3-235B-A22B-Instruct-2507
+      - key: HF_PROVIDER
+        value: auto
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: OPENROUTER_MODEL
+        value: openrouter/free
+      - key: HF_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false

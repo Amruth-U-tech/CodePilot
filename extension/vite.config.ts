@@ -4,8 +4,13 @@ import { readFileSync } from 'node:fs'
 import Ajv from 'ajv'
 import standalone from 'ajv/dist/standalone/index.js'
 
+// The CodePilot server the extension talks to by default (testers can change it in Settings).
+// Build for the hosted server with:  CODEPILOT_API=https://<name>.onrender.com npm run build
+const api = process.env.CODEPILOT_API || 'http://127.0.0.1:8765'
+
 export default defineConfig({
   base: './',
+  define: { __CODEPILOT_API__: JSON.stringify(api) },
   plugins: [{
     name: 'codepilot-protocol',
     resolveId(id) { if (id === 'virtual:protocol') return '\0codepilot-protocol' },

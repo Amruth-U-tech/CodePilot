@@ -48,10 +48,10 @@ test('native side panel completes generate, run, explain, correct, rerun and edi
 
     // Explain -> the assistant receives the observed result and proposes one repair
     await panel.click('Explain this run', card)
-    await expect.poll(() => read(`document.querySelector("${card} .explanation p")?.textContent ?? ""`)).toContain('python_error')
+    await expect.poll(() => read(`document.querySelector("${card} .explanation .md")?.textContent ?? ""`)).toContain('python_error')
     await expect.poll(() => read(`!!document.querySelector("${card} aside")`)).toBe(true)
-    expect(await read(`document.querySelector("${card} .answer").textContent`))
-      .toBe('Inspect this example and run it.\n\nThis revision fixes the division.')
+    expect(await read(`[...document.querySelectorAll("${card} .answer .md p")].map(p => p.textContent)`))
+      .toEqual(['Inspect this example and run it.', 'This revision fixes the division.'])
     await shot('03-explained-with-proposal', `${card} aside`)
 
     // Correct -> apply the proposed revision, then Rerun
@@ -61,7 +61,7 @@ test('native side panel completes generate, run, explain, correct, rerun and edi
     await expect.poll(status, { timeout: 90000 }).toBe('completed')
     expect(await stdout()).toBe('2.0\n')
     await panel.click('Explain this run', card)
-    await expect.poll(() => read(`document.querySelector("${card} .explanation p").textContent`)).toContain('2.0')
+    await expect.poll(() => read(`document.querySelector("${card} .explanation .md").textContent`)).toContain('2.0')
     await shot('04-corrected-rerun', `${card} .result`)
 
     // Edit -> Run with stdin -> Explain the learner's own revision
@@ -75,7 +75,7 @@ test('native side panel completes generate, run, explain, correct, rerun and edi
     expect(history.map((label: string) => label.split(' · ')[1])).toEqual(['revision 1', 'revision 2', 'revision 3'])
     await panel.click('Explain this run', card)
     await expect.poll(() => read('document.querySelectorAll("article section.turn").length')).toBe(3)
-    await expect.poll(() => read('document.querySelector("article section.turn:nth-child(3) .explanation p")?.textContent ?? ""')).toContain('4.5')
+    await expect.poll(() => read('document.querySelector("article section.turn:nth-child(3) .explanation .md")?.textContent ?? ""')).toContain('4.5')
     await shot('05-edited-run-explained', 'article section.turn:nth-child(3)')
     expect(context.pages().map(page => page.url())).toEqual(['about:blank'])
   } finally {

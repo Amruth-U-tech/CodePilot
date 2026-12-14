@@ -17,7 +17,7 @@ test('the native panel renders a review of the selected real Python output', asy
     await expect.poll(() => panel.read('document.querySelector(".result pre[aria-label]")?.textContent')).toBe('14\n')
     await panel.click('Explain this run')
     await expect.poll(() => panel.read('document.querySelector("article .explanation h2")?.textContent')).toBe('Explanation')
-    await expect.poll(() => panel.read('document.querySelector("article .explanation p")?.textContent')).toContain('14')
+    await expect.poll(() => panel.read('document.querySelector("article .explanation .md")?.textContent')).toContain('14')
     expect(context.pages().map(page => page.url())).toEqual(['about:blank'])
   } finally {
     await context.close()

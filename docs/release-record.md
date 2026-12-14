@@ -1,5 +1,24 @@
 # CodePilot build report · 8 December 2026
 
+## Shareable prototype · 15 December 2026 (latest)
+
+**Owner decisions.** Host the backend on Render's free plan with a public mode plus keep local mode; testers may bring their own key (BYOK) and get a small free daily quota on the server's keys otherwise; chat history and memory live in the tester's browser and behave like Gemini/Claude (history list, saved memories the user can see and delete).
+
+| Change | Root cause / reason | Paths |
+| --- | --- | --- |
+| Public mode (no pairing code) | Pairing secret blocked anyone but the owner | backend/app/config.py, routes.py, main.py |
+| Own API key per session (Gemini, OpenRouter, Hugging Face; optional model) | Zero-cost AI for testers; key held in session memory only, never stored, logged or echoed (422 errors omit values) | backend/app/model.py (ContextVar routing), routes.py, sessions.py; extension/src/settings*.ts(x), client.ts |
+| Free daily quota on server keys | Protect owner keys: 10/client and 200/day total (configurable), per-client session-open limit | backend/app/quota.py |
+| Longer, richer answers | Prompt said "plain text"/"keep source short", 2,400 tokens | prompts.py (Markdown, LaTeX, Mermaid, styles quick/detailed/teach), model.py (8,192 tokens), extension/src/markdown.tsx (react-markdown + GFM + KaTeX + Mermaid, strict security) |
+| Chat history and memory | Server kept 16 items in RAM; session storage cleared with Chrome | Chats in chrome.storage.local with a searchable history list; each turn sends compact history (≤24 items); memory.saved event + Settings → Memory (add/forget/switch off) |
+| JSON parsing bug | A ```mermaid fence inside the model's message was mistaken for the reply wrapper → parse failure and a wrong retry | backend/app/agent.py json_text (regression test added) |
+| Editor line numbers misaligned in the native panel | CodeMirror measured a card created off-screen | extension/src/workspace.tsx re-measures on visibility/resize/fonts |
+| Hosting | — | render.yaml (Docker, free plan, PORT-aware CMD, ws limit 400 KB), README "Hosted prototype" |
+
+**Checks.** Backend `pytest`: 21 passed, 3 skipped (live per provider). New tests: public sessions, key never echoed or in repr, BYOK replaces server keys, free quota, client history/memory/style reach the model, memory suggestions, fences inside messages. Extension unit: 8 passed (memory de-duplication, history compaction, server URL validation, LaTeX delimiters). Playwright: 8 passed, including new `rich.spec.ts` (table, KaTeX and Mermaid render as elements; memory saved and forgettable; own key stored only in the browser as a password field; chat history survives reload and deletes). Live native workflow with real Gemini: passed; 1 Mermaid diagram rendered, 6 KaTeX formulas, editor gutter aligned. The earlier "Error thrown in read: Output limit reached" console line is Pyodide logging the runtime test's deliberate 70,000-character output-limit case.
+
+**Not yet done.** Render deployment (needs the owner's Render account and a GitHub push), building the extension against the Render URL, store publication. The C: drive is full (0 MB), which breaks npm/tool output unless caches and temp point to D:.
+
 ## P7 stabilization · 8 December 2026 (latest; supersedes the status notes below)
 
 **Owner decisions applied.** Blueprint v1.1 records React + TypeScript, the 60 s interpreter startup allowance, Run-only execution with explicit result sharing, and a fresh environment for every Run (PROJECT_BLUEPRINT.md section 14; PDF regenerated, 13 pages). LangChain `ChatOpenAI` (langchain-openai 1.8.8) now connects to the OpenAI-compatible Hugging Face router; Hugging Face stays the provider and `Qwen/Qwen3-235B-A22B-Instruct-2507` the configured model. `huggingface-hub` was unused and is removed from pyproject.toml and uv.lock. Git commits are deferred by the owner.

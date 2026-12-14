@@ -50,13 +50,16 @@ Edit `.env` (it is git-ignored; never commit it):
 | `CODEPILOT_EXTENSION_ID` | Leave empty to use the ID fixed by the manifest key (`cohjlmpfmghokgmilaoecngndjbalkck`). |
 | `CODEPILOT_PAIRING_SECRET` | A long random string you will paste into the panel once. Generate one with `python -c "import secrets;print(secrets.token_urlsafe(32))"`. |
 | `CODEPILOT_TTL` | Idle session expiry in seconds (default 1800). |
+| `CODEPILOT_PUBLIC_MODE` | `1` for a hosted server anyone with the extension can use (no pairing code). Leave empty for a private local server. |
+| `CODEPILOT_FREE_MESSAGES_PER_DAY` / `CODEPILOT_FREE_GLOBAL_PER_DAY` | Public mode only: AI turns per client and in total per UTC day answered with the server's keys (defaults 10 / 200). Testers with their own key are not counted. |
+| `CODEPILOT_ALLOWED_HOSTS` | Optional comma-separated Host allow-list (default: loopback; any host in public mode). |
 
 ## 2. Start the API (native)
 
 ```powershell
 cd backend
 uv sync --locked
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 --ws-max-size 180000
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 --ws-max-size 400000
 ```
 
 Check it: `curl http://127.0.0.1:8765/healthz` → `{"ready":true,"model_id":"...","ai_available":true,"providers":["huggingface","gemini","openrouter"]}` (names of providers with a key; never the keys).
@@ -77,20 +80,46 @@ and the panel open (it does not touch your everyday profile).
 
 ## 4. Use it
 
-1. Click the connection button (or **Connect backend for AI chat**) and paste the pairing secret.
+1. Connect: on a **public** (hosted) server the panel connects by itself. On a **private** server click **Connect backend for AI chat** and paste the pairing secret.
 2. Optionally attach lesson text with **Selection** or **Page text** (preview and remove before sending), or paste an excerpt.
-3. Ask a question in **Solve** mode. The answer streams in and a `solution.py` card appears.
+3. Ask a question in **Solve** mode and pick an **Answer style** (Quick, Detailed, Teach me). Answers render Markdown, tables, LaTeX maths (KaTeX) and Mermaid diagrams; a `solution.py` card appears.
 4. Edit the code and stdin, press **Run**. Output, errors and the run history (by revision) appear in the card.
 5. Press **Explain this run** to send that run's observed result to the assistant. If the assistant's own program failed, it proposes one repair: **Apply revision** or **Keep draft**, then Run again.
-6. **New** opens another conversation; **End** deletes the conversation on both sides.
+6. **New** starts a chat; **Chats** lists past chats (search, open, delete). Chats are kept in this browser across restarts, and each message carries a compact history of the chat so the assistant stays consistent.
+7. **⚙ Settings**: server address, **your own AI key** (Gemini, OpenRouter or Hugging Face, optional model), default answer style and **Memory**: short facts the assistant saved about you (goals, level, preferences). You can add, forget or switch memory off.
 
 Without the backend the panel still works as a local Python runner.
+
+## Hosted prototype for testers (Render, free plan)
+
+The backend has a **public mode** for sharing the prototype: no pairing code, rate-limited anonymous
+sessions, and AI answered by the tester's **own key** or, without one, a small **free daily quota** on
+the server's keys (`CODEPILOT_FREE_MESSAGES_PER_DAY` per client, `CODEPILOT_FREE_GLOBAL_PER_DAY` in total).
+Own keys travel with the session over HTTPS, are held in server memory for that session only and are
+never stored or logged.
+
+1. Push this repository to GitHub.
+2. Render → **New → Blueprint** → pick the repository. `render.yaml` creates `codepilot-api` (Docker, free plan).
+3. In the Render dashboard set `GEMINI_API_KEY` / `OPENROUTER_API_KEY` / `HF_TOKEN` (any you want for the free quota; leave empty for own-key-only).
+4. Check `https://<service>.onrender.com/healthz` shows `"public": true`.
+5. Build the extension for that server and share the build:
+   ```powershell
+   cd extension
+   $env:CODEPILOT_API = "https://<service>.onrender.com"; npm run build
+   Compress-Archive dist ..\codepilot-extension.zip
+   ```
+   Testers unzip it and use **Load unpacked** (or publish it to the Edge/Chrome stores). They can also change the server in ⚙ Settings.
+
+The free plan sleeps after ~15 idle minutes; the first message after that waits up to a minute while it wakes.
+Free-quota counters and sessions live in memory and reset when the service restarts; chat history and memory
+are safe because they live in each tester's browser. Only `https://*.onrender.com` and local servers are
+allowed by the extension's permissions.
 
 ## Tests
 
 ```powershell
 cd backend;   uv run pytest -q                     # API, sessions, agent graph (deterministic fixture model)
-cd extension; npm test                             # Vitest: protocol + store
+cd extension; npm test                             # Vitest: protocol, store, settings, memory, history
 cd extension; npm run build; npm run test:e2e      # Playwright: packaged extension, real Pyodide, fixture API
 ```
 

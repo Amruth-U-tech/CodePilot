@@ -9,5 +9,6 @@ COPY contracts /srv/contracts
 COPY backend/app ./app
 USER 10001
 EXPOSE 8765
-HEALTHCHECK --interval=15s --timeout=3s CMD python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8765/healthz', timeout=2).read()"
-CMD ["/opt/venv/bin/python","-m","uvicorn","app.main:app","--host","0.0.0.0","--port","8765","--workers","1","--ws-max-size","180000","--no-access-log"]
+# Hosting platforms (e.g. Render) inject PORT; locally and in Compose it defaults to 8765.
+HEALTHCHECK --interval=15s --timeout=3s CMD sh -c "python -c \"from urllib.request import urlopen; urlopen('http://127.0.0.1:${PORT:-8765}/healthz', timeout=2).read()\""
+CMD ["sh","-c","exec /opt/venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8765} --workers 1 --ws-max-size 400000 --no-access-log"]

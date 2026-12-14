@@ -68,9 +68,14 @@ test('live native workflow: generate, run, explain, edit, error, explain, correc
 
     // Explain the AI's run
     await panel.click('Explain this run', card)
-    await expect.poll(() => read(`document.querySelector("${card} .explanation p")?.textContent?.length ?? 0`), {timeout: 180000}).toBeGreaterThan(20)
+    await expect.poll(() => read(`document.querySelector("${card} .explanation .md")?.textContent?.length ?? 0`), {timeout: 180000}).toBeGreaterThan(20)
     await expect.poll(waiting, {timeout: 120000}).toBe(false)
-    console.log('Explanation 1:', await read(`document.querySelector("${card} .explanation p").textContent`))
+    console.log('Explanation 1:', await read(`document.querySelector("${card} .explanation .md").textContent`))
+    await panel.read('new Promise(r => setTimeout(r, 3000))')
+    console.log('Rich content:', JSON.stringify(await read(`({diagrams: document.querySelectorAll(".diagram svg").length,
+      diagramSources: document.querySelectorAll(".diagram-source").length, emptyDiagrams: [...document.querySelectorAll(".diagram")].filter(d => !d.querySelector("svg")).length,
+      maths: document.querySelectorAll(".katex").length, tables: document.querySelectorAll(".md table").length,
+      gutterOk: [...document.querySelectorAll("${card} .cm-lineNumbers .cm-gutterElement")].slice(1, 4).every((g, i) => Math.abs(g.getBoundingClientRect().height - document.querySelectorAll("${card} .cm-line")[i].getBoundingClientRect().height) < 2)})`)))
     await shot('03-explained', `${card} .explanation`)
 
     // Edit -> the learner introduces a mistake -> Run -> traceback
@@ -83,9 +88,9 @@ test('live native workflow: generate, run, explain, edit, error, explain, correc
     // Explain the learner's failing revision (a new turn grounded in that run)
     await panel.click('Explain this run', card)
     const third = 'article section.turn:nth-child(3)'
-    await expect.poll(() => read(`document.querySelector("${third} .explanation p")?.textContent?.length ?? 0`), {timeout: 180000}).toBeGreaterThan(20)
+    await expect.poll(() => read(`document.querySelector("${third} .explanation .md")?.textContent?.length ?? 0`), {timeout: 180000}).toBeGreaterThan(20)
     await expect.poll(waiting, {timeout: 120000}).toBe(false)
-    console.log('Explanation 2:', await read(`document.querySelector("${third} .explanation p").textContent`))
+    console.log('Explanation 2:', await read(`document.querySelector("${third} .explanation .md").textContent`))
     await shot('05-error-explained', `${third} .explanation`)
 
     // Correct -> Rerun
