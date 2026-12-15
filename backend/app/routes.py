@@ -15,12 +15,13 @@ from . import config, quota
 from .config import ORIGIN
 from .protocol import validate
 from . import model as provider
-from .model import NO_MODEL, NoModelAvailable
+from .model import NO_MODEL, NO_VISION, NoModelAvailable
 from .sessions import Session, registry, purge
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error")
-MESSAGE_LIMIT = 400000
+# A turn may carry one screenshot (JPEG data URL ≤ 1.4 MB by contract) plus compact history.
+MESSAGE_LIMIT = 1600000
 FREE_LIMIT = ("You've used today's free AI messages. Add your own free API key in Settings "
               "to keep going (it takes a minute). Writing and running code still works.")
 
@@ -93,6 +94,7 @@ PROVIDER_ERRORS = {
     403: "This API key is not allowed to use the selected model. Check the key's permissions or the model in Settings.",
     404: "The selected model is not available from this provider. Check the model name in Settings.",
     429: "The AI provider's rate limit was reached. Wait a moment and try again.",
+    400: "The AI provider could not process this request. If you attached an image, try a smaller or clearer screenshot.",
 }
 
 def failure_message(exc):
@@ -101,7 +103,7 @@ def failure_message(exc):
     status = getattr(exc,"status_code",None)
     if status in PROVIDER_ERRORS: return PROVIDER_ERRORS[status]
     if isinstance(status,int) and status>=500: return "The AI provider is unavailable right now. Try again later."
-    if isinstance(exc,NoModelAvailable): return NO_MODEL
+    if isinstance(exc,NoModelAvailable): return NO_VISION if str(exc)==NO_VISION else NO_MODEL
     return "Inference failed. Check model access, provider availability and the response format."
 
 def turn_routing(s):
@@ -164,12 +166,14 @@ async def dispatch(s,event):
             raise ValueError("UTF-8 payload limit exceeded")
         prompt={field:p[field] for field in ("text","context","source","mode","evidence")}
         prompt["style"]=p.get("style","detailed")
+        if p.get("image"):
+            prompt["image"]=p["image"]
         # The panel owns long-term chat history and memory; older clients rely on the server's short history.
         history=p["history"] if "history" in p else list(s.history)
         memory=p.get("memory",[])
         s.start_turn(turn)
         s.active=turn
-        s.history.append({"learner":p["text"][:2048]})
+        s.history.append({"learner":p["text"][:2048]+(" [screenshot attached]" if p.get("image") else "")})
         s.task=asyncio.create_task(invoke(s,turn,{"prompt":prompt,"history":history,"memory":memory,"repaired":False}))
     elif kind=="run.result":
         if p["status"] not in {"completed","python_error","timed_out","cancelled","output_limit","resource_limit","runtime_unavailable"}:

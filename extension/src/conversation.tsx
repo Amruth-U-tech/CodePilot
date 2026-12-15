@@ -2,17 +2,30 @@ import React,{useEffect,useReducer,useRef,useState} from 'react'
 import {Client,endSession,health as probe,openSession,packet} from './client'
 import type {Health,Packet} from './client'
 import {capture} from './content'
+import {imageFrom,prepare} from './image'
+import type {Picture} from './image'
 import {Markdown} from './markdown'
 import {digest,execute,stop} from './sandbox/controller'
 import {addMemories,saveMemory,saveSettings} from './settings'
 import type {Memory,Settings,Style} from './settings'
 import {SettingsPanel} from './settings-panel'
-import {compactHistory,event,fresh,persist,remember,seal,trim,uid} from './store'
-import type {Run,State,Turn} from './store'
-import {Workspace,Progress} from './workspace'
+import {activeCard,compactHistory,event,fresh,index,liveIds,persist,remember,seal,suiteReport,touch,trim,uid,verdict} from './store'
+import type {Card,CaseResult,Chat,Run,State,Turn} from './store'
+import {Expired,Workspace,Progress} from './workspace'
 
 const CHAT_LIMIT=50
 const when=(ts?:number)=>ts?new Date(ts).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''
+/** The sandbox's name in the index bar: the AI's title, else the question that produced it. */
+function labelOf(chat:Chat,c:Card){
+  const asked=chat.turns.find(t=>t.card===c)?.question.trim()
+  const text=c.title||(asked?asked.replace(/\s+/g,' '):'')||'Scratchpad'
+  return text.length>34?text.slice(0,33)+'…':text
+}
+// With nothing typed, an attachment alone is enough to ask.
+function defaultQuestion(mode:string,picture:boolean){
+  if(picture)return mode==='explain'?'Explain what is in my screenshot.':'Solve the problem in my screenshot.'
+  return mode==='explain'?'Explain this page excerpt.':'Help me solve this problem.'
+}
 
 export function Conversation({initial,initialSettings,initialMemory}:{initial:State;initialSettings:Settings;initialMemory:Memory[]}){
   const state=useRef(initial).current
@@ -29,18 +42,22 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
   const [panel,setPanel]=useState<'chat'|'settings'|'history'>('chat')
   const [query,setQuery]=useState('')
   const [attachment,setAttachment]=useState<string|null>(null)
+  const [picture,setPicture]=useState<Picture|null>(null)
+  const [dragging,setDragging]=useState(false)
   const [progress,setProgress]=useState<Progress|null>(null)
   const [pairing,setPairing]=useState(false)
   const client=useRef<Client|null>(null)
   const opening=useRef(false)
   const saving=useRef(false)
   const pendingSave=useRef<State|null>(null)
+  const picker=useRef<HTMLInputElement>(null)
   const live=useRef({settings,memory})
   live.current={settings,memory}
   const chat=state.chats.find(c=>c.id===state.current)!
   const connected=status==='Connected'
   const open=server!==null&&!server.pairing_required
   const busy=chat.turns.some(t=>t.question&&!t.done&&!t.error)
+  const ready=!!(ask.trim()||attachment?.trim()||picture)
   function save(){
     refresh()
     try{
@@ -94,7 +111,7 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     save()
   }
   useEffect(()=>{
-    setAttachment(null);setAsk('');setPairing(false)
+    setAttachment(null);setPicture(null);setAsk('');setPairing(false)
     if(!chat.session){
       setStatus('Local only')
       if(open)void connect()
@@ -137,18 +154,29 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     }
   }
   function changeMemory(next:Memory[]){setMemory(next);void saveMemory(next)}
-  function submit(question:string,kind:string,source:string,evidence='',context=''){
+  function submit(question:string,kind:string,source:string,evidence='',context='',image:Picture|null=null){
     if(!chat.session||!client.current)return
     try{
       const turn:Turn={id:uid(),question,answer:'',error:'',explanation:''}
+      if(context)turn.context=context
+      if(image)turn.image=image.thumb
       const p=packet(chat.session.session_id,turn.id,'turn.submit',{text:question,context,source,mode:kind,evidence,style,
-        history:compactHistory(chat),memory:settings.memoryOn?memory.map(m=>m.text):[]})
+        history:compactHistory(chat),memory:settings.memoryOn?memory.map(m=>m.text):[],...(image?{image:image.data}:{})})
       client.current.send(p);chat.outbox=p
       chat.turns.push(turn)
       chat.updated=Date.now()
       if(chat.title==='New chat'||chat.title==='New workspace')chat.title=question.slice(0,48)
-      save();setAsk('');setAttachment(null);setNotice('')
+      save();setAsk('');setAttachment(null);setPicture(null);setNotice('')
     }catch(e){setNotice(String(e))}
+  }
+  function send(){
+    if(busy||!connected||!ready)return
+    const context=(attachment??'').trim()
+    submit(ask.trim()||defaultQuestion(mode,!!picture),mode,activeCard(chat)?.source??'','',context,picture)
+  }
+  async function addPicture(file:Blob|null){
+    if(!file)return
+    try{setPicture(await prepare(file));setNotice('')}catch(e){setNotice(String(e).replace(/^Error: /,''))}
   }
   async function run(t:Turn){
     const c=t.card!
@@ -158,6 +186,30 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
       c.pendingRun=snapshot;seal(c);save()
       const result=await execute(source,stdin,(state,stdout,stderr)=>setProgress({id:c.id,state,stdout,stderr}))
       remember(c,{...result,...snapshot})
+      delete c.pendingRun
+      chat.updated=Date.now()
+      save()
+    }catch(e){delete c.pendingRun;save();setNotice(String(e))}finally{setProgress(null)}
+  }
+  /** One Run gesture runs every test case, each in its own fresh sandbox, one after another. */
+  async function runAll(t:Turn){
+    const c=t.card!
+    const cases=c.tests??[]
+    if(!cases.length)return
+    const {source,revision}=c
+    try{
+      const snapshot={source,stdin:'',revision,id:uid(),digest:await digest(source)}
+      c.pendingRun=snapshot;seal(c);save()
+      const results:CaseResult[]=[]
+      let total=0
+      for(const [i,k] of cases.entries()){
+        const r=await execute(source,k.input,(state,stdout,stderr)=>setProgress({id:c.id,state:`Case ${i+1} of ${cases.length} · ${state}`,stdout,stderr}))
+        total+=r.duration_ms
+        results.push({name:k.name,kind:k.kind,input:k.input,expected:k.expected,status:r.status,
+          stdout:r.stdout.slice(0,8000),stderr:r.stderr.slice(-4000),passed:verdict(r.status,r.stdout,k.expected)})
+        if(r.status==='cancelled')break
+      }
+      remember(c,{...suiteReport(results),duration_ms:total,cases:results,...snapshot})
       delete c.pendingRun
       chat.updated=Date.now()
       save()
@@ -179,13 +231,30 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
   async function attach(selected:boolean){
     try{setAttachment(await capture(selected));setNotice('')}catch{setNotice('Page text unavailable. Select visible lesson text or paste an excerpt below.');setAttachment('')}
   }
+  /** Take the learner back to an indexed sandbox: scroll to it and highlight it briefly. */
+  function jump(id:string){
+    chat.active=id;save()
+    requestAnimationFrame(()=>{
+      const el=document.getElementById('sandbox-'+id)
+      if(!el)return
+      el.scrollIntoView({behavior:'smooth',block:'start'})
+      el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash')
+    })
+  }
+  function reopen(c:Card){index(chat,c);jump(c.id)}
   const chats=[...state.chats].sort((a,b)=>(b.updated??0)-(a.updated??0)).filter(c=>c.title.toLowerCase().includes(query.trim().toLowerCase()))
+  const sandboxes=liveIds(chat).map(id=>chat.turns.find(t=>t.card?.id===id)?.card).filter((c):c is Card=>!!c)
+  const current=activeCard(chat)
   return <><header className="mast"><div className="identity"><span className="mark" aria-hidden="true">⌁</span><h1>CodePilot</h1></div>
     <button onClick={()=>open?setPanel('settings'):setPairing(!pairing)} className="connection"><i className={connected?'online':''}/>{status}</button></header>
   {pairing&&<form className="pair" onSubmit={e=>{e.preventDefault();void connect(code.trim())}}><label>Backend pairing code<input type="password" autoComplete="off" value={code} onChange={e=>setCode(e.target.value)} required/></label><button>Connect</button><small>AI chat uses hosted models (your own key if you add one in Settings, otherwise the server's). Python always runs locally.</small></form>}
   <nav><button aria-label="Chat history" onClick={()=>setPanel(panel==='history'?'chat':'history')}>Chats</button>
     <select aria-label="Conversation" value={chat.id} onChange={e=>switchTo(e.target.value)}>{state.chats.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}</select>
     <button onClick={create}>New</button><button aria-label="Settings" title="Settings" onClick={()=>setPanel(panel==='settings'?'chat':'settings')}>⚙</button></nav>
+  {panel==='chat'&&sandboxes.length>0&&<div className="sandboxes" role="toolbar" aria-label="Sandboxes in this chat">
+    <small title="The 3 newest sandboxes in this chat. Click one to go back to it.">Sandboxes</small>
+    {sandboxes.map((c,i)=>{const name=labelOf(chat,c);return <button key={c.id} aria-pressed={current?.id===c.id} title={'Go back to '+name}
+      aria-label={`Sandbox ${i+1}: ${name}`} onClick={()=>jump(c.id)}>{i+1} · {name}</button>})}</div>}
   {panel==='settings'?<SettingsPanel settings={settings} memory={memory} health={server} onSave={next=>void applySettings(next)} onMemory={changeMemory} onClose={()=>setPanel('chat')}/>
   :panel==='history'?<section className="history" aria-label="Chat history list">
     <header className="settings-head"><h2>Chats</h2><button onClick={()=>setPanel('chat')}>Close</button></header>
@@ -194,22 +263,36 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
       <button className="chat-link" onClick={()=>switchTo(c.id)}><strong>{c.title}</strong><small>{when(c.updated)} · {c.turns.filter(t=>t.question).length} messages</small></button>
       <button aria-label={'Delete '+c.title} onClick={()=>remove(c.id)}>Delete</button></li>)}</ul>
     <p className="muted">Chats are saved in this browser only.</p></section>
-  :<article>{chat.turns.map(t=>{const final=!!(t.done||t.error);return <section key={t.id} className="turn">
-    {t.question&&<p className="question">{t.question}</p>}
+  :<article>{chat.turns.map(t=>{const final=!!(t.done||t.error);const c=t.card;return <section key={t.id} className="turn">
+    {t.question&&<div className="question"><p>{t.question}</p>
+      {t.image&&<img className="shot" src={t.image} alt="Attached screenshot"/>}
+      {t.context&&<details><summary>Page text sent</summary><p className="excerpt">{t.context}</p></details>}</div>}
     {t.answer&&<div className="answer"><Markdown text={t.answer} final={final}/></div>}
-    {t.card&&<Workspace key={t.card.id} card={t.card} save={save} run={()=>run(t)} stop={stop} review={r=>review(t,r)} progress={progress} connected={connected&&!busy} notice={setNotice}/>}
+    {c&&(c.expired?<Expired key={c.id} card={c} label={labelOf(chat,c)} reopen={()=>reopen(c)} notice={setNotice}/>
+      :<Workspace key={c.id} card={c} label={labelOf(chat,c)} save={save} touch={()=>touch(chat,c)} run={()=>run(t)} runAll={()=>runAll(t)} stop={stop}
+        review={r=>review(t,r)} progress={progress} connected={connected&&!busy} notice={setNotice}/>)}
     {t.explanation&&<div className="explanation"><h2>Explanation</h2><Markdown text={t.explanation} final={final}/></div>}
     {t.error&&<p role="alert" className="err">{t.error}</p>}
     {t.question&&!t.done&&!t.error&&<small role="status">{connected?'Waiting for response…':'Waiting for connection…'}</small>}
   </section>})}</article>}
-  <footer>{notice&&<p className="notice" role="status">{notice}</p>}
+  <footer className={dragging?'drop':''} onPaste={e=>{const file=imageFrom(e.clipboardData?.items);if(file){e.preventDefault();void addPicture(file)}}}
+    onDragOver={e=>{if(Array.from(e.dataTransfer.items).some(i=>i.kind==='file')){e.preventDefault();setDragging(true)}}}
+    onDragLeave={()=>setDragging(false)}
+    onDrop={e=>{const file=imageFrom(e.dataTransfer.items);setDragging(false);if(file){e.preventDefault();void addPicture(file)}}}>
+  {notice&&<p className="notice" role="status">{notice}</p>}
+  {picture&&<figure className="attach-shot"><img src={picture.thumb} alt="Screenshot to send"/><figcaption>Screenshot · sent with your next message
+    <button type="button" aria-label="Remove screenshot" onClick={()=>setPicture(null)}>Remove</button></figcaption></figure>}
   {attachment!==null&&<div><label htmlFor="excerpt">{attachment.trim()?'Attachment preview':'Paste an excerpt'}</label><textarea id="excerpt" value={attachment} maxLength={8192} onChange={e=>setAttachment(e.target.value)}/><small>Included with the next message to the AI provider.</small><button onClick={()=>setAttachment(null)}>Remove</button></div>}
-  <form onSubmit={e=>{e.preventDefault();if(ask.trim()&&!busy)submit(ask.trim(),mode,chat.turns.filter(t=>t.card).at(-1)?.card?.source??'','',(attachment??'').trim())}}>
-  <label className="sr" htmlFor="ask">Message</label><textarea id="ask" placeholder="Ask about your code…" value={ask} onChange={e=>setAsk(e.target.value)} maxLength={8192}/>
+  <form onSubmit={e=>{e.preventDefault();send()}}>
+  <label className="sr" htmlFor="ask">Message</label><textarea id="ask" placeholder="Ask anything, or paste a screenshot (Enter sends, Shift+Enter adds a line)" value={ask} onChange={e=>setAsk(e.target.value)} maxLength={8192}
+    onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>
   <div className="composer"><button type="button" onClick={()=>attach(true)}>Selection</button><button type="button" onClick={()=>attach(false)}>Page text</button>
+  <button type="button" title="Attach a screenshot (you can also paste or drop one)" onClick={()=>picker.current?.click()}>Screenshot</button>
+  <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Choose a screenshot" style={{display:'none'}}
+    onChange={e=>{void addPicture(e.target.files?.[0]??null);e.target.value=''}}/>
   <select aria-label="Response type" value={mode} onChange={e=>setMode(e.target.value)}><option value="solve">Solve</option><option value="explain">Explain</option></select>
   <select aria-label="Answer style" value={style} onChange={e=>setStyle(e.target.value as Style)}><option value="quick">Quick</option><option value="detailed">Detailed</option><option value="teach">Teach me</option></select>
-  {busy&&connected?<button type="button" onClick={()=>{const t=chat.turns.find(t=>t.question&&!t.done&&!t.error);if(t&&chat.session)client.current?.send(packet(chat.session.session_id,t.id,'turn.cancel',{}))}}>Cancel</button>:<button className="primary" type="submit" disabled={!connected||!ask.trim()}>Send</button>}</div></form>
+  {busy&&connected?<button type="button" onClick={()=>{const t=chat.turns.find(t=>t.question&&!t.done&&!t.error);if(t&&chat.session)client.current?.send(packet(chat.session.session_id,t.id,'turn.cancel',{}))}}>Cancel</button>:<button className="primary" type="submit" disabled={!connected||!ready}>Send</button>}</div></form>
   {!connected&&(open?<small className="connect-link" role="status">Connecting to the CodePilot server… (a sleeping free server can take a minute)</small>
     :<button className="connect-link" onClick={()=>setPairing(true)}>Connect backend for AI chat</button>)}</footer></>
 }

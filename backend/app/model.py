@@ -32,11 +32,18 @@ GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai/"
 OPENROUTER = "https://openrouter.ai/api/v1"
 NO_MODEL = ("No AI model is available right now. You can still write, edit and run "
             "your own Python code in the editor, or add your own API key in Settings.")
+NO_VISION = ("No available AI model can read images right now. Paste the problem text instead, "
+             "or add your own Gemini or OpenRouter key in Settings.")
 log = logging.getLogger("uvicorn.error")
 
 PROMPT = ChatPromptTemplate.from_messages([
     ("system", "{policy}\n{instruction}"),
     ("human", "{data}"),
+])
+# The same turn with a learner's screenshot attached (a JPEG data URL made in the panel).
+VISION_PROMPT = ChatPromptTemplate.from_messages([
+    ("system", "{policy}\n{instruction}"),
+    ("human", [{"type": "text", "text": "{data}"}, {"type": "image_url", "image_url": {"url": "{image}"}}]),
 ])
 
 # Failures that move on to the next provider: HTTP errors (401/402/403/404/429/5xx),
@@ -63,6 +70,7 @@ class Provider:
     key_env: str
     model: str
     secret: str = field(default="", repr=False, compare=False)
+    vision: bool = True
 
     def key(self) -> str:
         return self.secret or os.getenv(self.key_env, "").strip()
@@ -72,17 +80,19 @@ def hf_model_id() -> str:
     return config.MODEL if config.PROVIDER == "auto" else f"{config.MODEL}:{config.PROVIDER}"
 
 
-# Providers a learner may bring a key for: name -> (base URL, default model).
+# Providers a learner may bring a key for: name -> (base URL, default model, reads images).
+# Gemini models read images; openrouter/free routes to a free model that supports the
+# request; the configured Hugging Face model (Qwen3 instruct) is text-only.
 BYOK = {
-    "gemini": (GEMINI, lambda: config.GEMINI_MODEL),
-    "openrouter": (OPENROUTER, lambda: config.OPENROUTER_MODEL),
-    "huggingface": (ROUTER, hf_model_id),
+    "gemini": (GEMINI, lambda: config.GEMINI_MODEL, True),
+    "openrouter": (OPENROUTER, lambda: config.OPENROUTER_MODEL, True),
+    "huggingface": (ROUTER, hf_model_id, False),
 }
 
 
 def providers() -> list[Provider]:
     return [
-        Provider("huggingface", ROUTER, "HF_TOKEN", hf_model_id()),
+        Provider("huggingface", ROUTER, "HF_TOKEN", hf_model_id(), vision=False),
         Provider("gemini", GEMINI, "GEMINI_API_KEY", config.GEMINI_MODEL),
         Provider("openrouter", OPENROUTER, "OPENROUTER_API_KEY", config.OPENROUTER_MODEL),
     ]
@@ -95,9 +105,10 @@ def server_configured() -> list[Provider]:
 def learner_provider(credentials: dict | None) -> Provider | None:
     if not credentials or credentials.get("provider") not in BYOK or not credentials.get("key"):
         return None
-    base, default_model = BYOK[credentials["provider"]]
+    base, default_model, vision = BYOK[credentials["provider"]]
+    # A learner who names their own model chose it knowingly; let it try images too.
     return Provider("byok-" + credentials["provider"], base, "", credentials.get("model") or default_model(),
-                    secret=credentials["key"])
+                    secret=credentials["key"], vision=vision or bool(credentials.get("model")))
 
 
 def configured() -> list[Provider]:
@@ -118,7 +129,29 @@ def chat_model(provider: Provider, streaming: bool) -> ChatOpenAI:
 
 
 def prompt_values(instruction: str, data: dict) -> dict:
-    return {"policy": POLICY, "instruction": instruction, "data": json.dumps(data, ensure_ascii=False)}
+    data = dict(data)
+    image = data.pop("image", "")
+    if image:
+        data["image_attached"] = True
+    values = {"policy": POLICY, "instruction": instruction, "data": json.dumps(data, ensure_ascii=False)}
+    if image:
+        values["image"] = image
+    return values
+
+
+def template(values: dict) -> ChatPromptTemplate:
+    return VISION_PROMPT if "image" in values else PROMPT
+
+
+def candidates(values: dict) -> list[Provider]:
+    """Providers for this turn; a turn with an image only goes to providers that read images."""
+    chain = configured()
+    if "image" not in values:
+        return chain
+    usable = [p for p in chain if p.vision]
+    if chain and not usable:
+        raise NoModelAvailable(NO_VISION)
+    return usable
 
 
 def text_of(message) -> str:
@@ -145,9 +178,9 @@ class HostedModel:
     async def _complete(self, item: dict) -> str:
         values = prompt_values(item["instruction"], item["data"])
         status = None
-        for provider in configured():
+        for provider in candidates(values):
             try:
-                reply = text_of(await (PROMPT | chat_model(provider, False)).ainvoke(values))
+                reply = text_of(await (template(values) | chat_model(provider, False)).ainvoke(values))
                 self.last_provider = provider.name
                 return reply
             except SWITCH as error:
@@ -157,10 +190,10 @@ class HostedModel:
     async def stream(self, instruction: str, data: dict):
         values = prompt_values(instruction, data)
         status = None
-        for provider in configured():
+        for provider in candidates(values):
             started = False
             try:
-                async for chunk in (PROMPT | chat_model(provider, True)).astream(values):
+                async for chunk in (template(values) | chat_model(provider, True)).astream(values):
                     if text := text_of(chunk):
                         started = True
                         self.last_provider = provider.name

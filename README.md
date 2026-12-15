@@ -59,7 +59,7 @@ Edit `.env` (it is git-ignored; never commit it):
 ```powershell
 cd backend
 uv sync --locked
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 --ws-max-size 400000
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 --ws-max-size 1600000
 ```
 
 Check it: `curl http://127.0.0.1:8765/healthz` → `{"ready":true,"model_id":"...","ai_available":true,"providers":["huggingface","gemini","openrouter"]}` (names of providers with a key; never the keys).
@@ -81,12 +81,13 @@ and the panel open (it does not touch your everyday profile).
 ## 4. Use it
 
 1. Connect: on a **public** (hosted) server the panel connects by itself. On a **private** server click **Connect backend for AI chat** and paste the pairing secret.
-2. Optionally attach lesson text with **Selection** or **Page text** (preview and remove before sending), or paste an excerpt.
-3. Ask a question in **Solve** mode and pick an **Answer style** (Quick, Detailed, Teach me). Answers render Markdown, tables, LaTeX maths (KaTeX) and Mermaid diagrams; a `solution.py` card appears.
-4. Edit the code and stdin, press **Run**. Output, errors and the run history (by revision) appear in the card.
-5. Press **Explain this run** to send that run's observed result to the assistant. If the assistant's own program failed, it proposes one repair: **Apply revision** or **Keep draft**, then Run again.
-6. **New** starts a chat; **Chats** lists past chats (search, open, delete). Chats are kept in this browser across restarts, and each message carries a compact history of the chat so the assistant stays consistent.
-7. **⚙ Settings**: server address, **your own AI key** (Gemini, OpenRouter or Hugging Face, optional model), default answer style and **Memory**: short facts the assistant saved about you (goals, level, preferences). You can add, forget or switch memory off.
+2. Optionally attach lesson text with **Selection** or **Page text** (preview and remove before sending), paste an excerpt, or attach a **Screenshot** of the problem (the button, paste with Ctrl+V, or drag and drop). An attachment alone is enough: press Send without typing and the assistant solves or explains it. Screenshots go only to models that read images (Gemini or OpenRouter, server or own key); the Hugging Face text model is skipped for them.
+3. Ask a question in **Solve** mode and pick an **Answer style** (Quick, Detailed, Teach me). **Enter** sends, **Shift+Enter** adds a line. Answers render Markdown, tables, LaTeX maths (KaTeX) and Mermaid diagrams, walk through edge cases, and teach how the program reads its input; a `solution.py` card appears.
+4. The card lists the assistant's **Test cases** (sample, normal, edge, stress; each with why it matters). The first one is already in the Input box; **Use** loads another. Press **Run** for the current input, or **Run all cases** to run every case, each in its own fresh sandbox, with pass/fail against the expected output (written by the AI, so a mismatch can also be the AI's mistake).
+5. Press **Explain this run** to send that run's observed result to the assistant (for Run all cases: every case and verdict). If the assistant's own program failed, it proposes one repair: **Apply revision** or **Keep draft**, then Run again.
+6. The **Sandboxes** bar under the chat selector indexes the 3 newest sandboxes in the chat; click one to jump back to its code, input and runs. A fourth sandbox moves the oldest out of the index: its code stays readable in the chat (**Copy code**, **Reopen as sandbox**). Messages refer to the sandbox you last used.
+7. **New** starts a chat; **Chats** lists past chats (search, open, delete). Chats are kept in this browser across restarts, and each message carries a compact history of the chat (including attached page text) so the assistant stays consistent. Chats do not share context with each other.
+8. **⚙ Settings**: server address, **your own AI key** (Gemini, OpenRouter or Hugging Face, optional model), default answer style and **Memory**: short facts the assistant saved about you (goals, level, preferences). You can add, forget or switch memory off.
 
 Without the backend the panel still works as a local Python runner.
 
@@ -151,7 +152,7 @@ from `extension/dist`; Python execution stays in the browser.
 
 - Python only; the bundled standard library only (no package installation).
 - One learner, one local API process, in-memory sessions (a restart ends conversations; drafts stay in the panel until Chrome closes).
-- Hosted inference sends the prompt, approved excerpt, relevant source and bounded output to whichever provider answers (Hugging Face and its selected inference provider, Google, or OpenRouter and its upstream model host).
+- Hosted inference sends the prompt, approved excerpt or screenshot, relevant source and bounded output to whichever provider answers (Hugging Face and its selected inference provider, Google, or OpenRouter and its upstream model host). Screenshots are re-encoded as JPEG in the panel (at most about 1 MB) and only a small preview is kept in chat history.
 
 ## Troubleshooting and rollback
 

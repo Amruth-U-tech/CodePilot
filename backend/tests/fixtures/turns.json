@@ -34,5 +34,41 @@
     "message": "### Idea\nThe sum is $\\frac{n(n+1)}{2}$.\n\n| n | sum |\n|---|---|\n| 3 | 6 |\n\n```mermaid\nflowchart TD\n  A[\"start\"] --> B[\"add i\"]\n  B --> C[\"done\"]\n```",
     "language": "python",
     "source": "n = 3\nprint(n * (n + 1) // 2)"
+  },
+  "cases": {
+    "message": "### Reading the input\nOne line holds the numbers, separated by spaces: `input().split()` splits them and `map(int, ...)` converts each.",
+    "language": "python",
+    "source": "nums = list(map(int, input().split()))\nprint(sum(nums))\n",
+    "title": "Sum of a list",
+    "tests": [
+      {
+        "name": "Example 1",
+        "kind": "sample",
+        "input": "1 2 3",
+        "expected": "6",
+        "why": "The example from the problem"
+      },
+      {
+        "name": "Single number",
+        "kind": "edge",
+        "input": "5",
+        "expected": "5",
+        "why": "One item: the loop body runs once"
+      },
+      {
+        "name": "Negatives",
+        "kind": "edge",
+        "input": "-4 4 -1",
+        "expected": "-1",
+        "why": "Signs must cancel correctly"
+      },
+      {
+        "name": "Wrong expectation",
+        "kind": "normal",
+        "input": "10 20",
+        "expected": "31",
+        "why": "Shows how a failing case looks"
+      }
+    ]
   }
 }

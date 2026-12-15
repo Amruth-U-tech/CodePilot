@@ -24,6 +24,7 @@ class State(TypedDict, total=False):
     history: list
     memory: list
     artifact: dict
+    message: str
     request: dict
     result: dict
     repaired: bool
@@ -112,11 +113,16 @@ def build_graph():
             await emit("memory.saved", {"items": answer.remember})
         if answer.language != "python":
             return {"branch": "done"}
-        artifact = make_artifact.invoke({"source": answer.source})
+        artifact = make_artifact.invoke({"source": answer.source, "title": answer.title,
+                                         "tests": [case.model_dump() for case in answer.tests]})
         request = {"run_id": uuid4().hex, "digest": artifact["digest"]}
         await emit("artifact.ready", artifact)
         await emit("run.requested", request)
-        return {"artifact": artifact, "request": request, "branch": "wait"}
+        # The screenshot has been read and restated in the message; do not keep it in the
+        # checkpoint or resend it on a repair.
+        prompt = {k: v for k, v in state["prompt"].items() if k != "image"}
+        return {"artifact": artifact, "request": request, "branch": "wait", "prompt": prompt,
+                "message": answer.message[:6000]}
 
     def wait_for_result(state: State):
         return {"result": interrupt(state["request"])}
@@ -132,7 +138,9 @@ def build_graph():
 
     async def review(state: State, config: RunnableConfig):
         await explain({"source": state["artifact"]["source"], "observed": state["result"],
-                       "question": state["prompt"]["text"], "style": state["prompt"].get("style", "detailed"),
+                       "question": state["prompt"]["text"], "tutor_answer": state.get("message", ""),
+                       "tests": state["artifact"].get("tests", []),
+                       "style": state["prompt"].get("style", "detailed"),
                        "history": state.get("history", []), "learner_memory": state.get("memory", [])},
                       config["configurable"]["emit"], PARAGRAPH if state.get("repaired") else "")
         repair = state["result"]["status"] == "python_error" and not state.get("repaired")

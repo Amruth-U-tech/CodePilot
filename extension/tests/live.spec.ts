@@ -106,3 +106,48 @@ test('live native workflow: generate, run, explain, edit, error, explain, correc
     await context.close()
   }
 })
+
+// Live: a screenshot of a problem goes to an image-capable model (Gemini); its test cases run in real Pyodide.
+test('live screenshot: the model reads the problem, teaches the input and writes edge-case tests that run',async({panel})=>{
+  test.setTimeout(300000)
+  if(existsSync('../.env'))process.loadEnvFile('../.env')
+  const lesson=await panel.context().newPage()
+  await lesson.setViewportSize({width:760,height:420})
+  await lesson.setContent(`<body style="font:17px/1.5 Segoe UI,sans-serif;padding:22px;max-width:700px">
+    <h2>Maximum Subarray Sum</h2>
+    <p>Given an array of <b>n</b> integers, print the largest sum of any non-empty contiguous subarray.</p>
+    <p><b>Input:</b> the first line holds n (1 ≤ n ≤ 10<sup>5</sup>); the second line holds n integers between -10<sup>4</sup> and 10<sup>4</sup>.</p>
+    <p><b>Output:</b> one integer.</p>
+    <p><b>Example:</b> input <code>9</code> / <code>-2 1 -3 4 -1 2 1 -5 4</code> → output <code>6</code> (subarray 4 -1 2 1).</p></body>`)
+  const shot=await lesson.screenshot()
+  await lesson.close()
+  await panel.bringToFront()
+  await panel.getByRole('button',{name:'Connect backend for AI chat'}).click()
+  await panel.getByLabel('Backend pairing code').fill(process.env.CODEPILOT_PAIRING_SECRET!)
+  await panel.getByRole('button',{name:'Connect',exact:true}).click()
+  await expect(panel.getByRole('button',{name:'Connected',exact:true})).toBeVisible()
+  await panel.locator('input[type=file]').setInputFiles({name:'problem.png',mimeType:'image/png',buffer:shot})
+  await expect(panel.getByAltText('Screenshot to send')).toBeVisible()
+  await panel.getByLabel('Message',{exact:true}).press('Enter')
+  const turn=panel.locator('article section.turn').nth(1)
+  const card=turn.locator('.workspace')
+  const cases=card.getByRole('group',{name:'Test cases'})
+  await expect(cases.locator('li').first()).toBeVisible({timeout:120000})
+  const answer=await turn.locator('.answer').innerText()
+  const kinds=await cases.locator('.kind').allInnerTexts()
+  console.log('Live screenshot answer (first 600 chars):\n'+answer.slice(0,600))
+  console.log('Test cases:',JSON.stringify(await cases.locator('li strong').allInnerTexts()),'kinds:',JSON.stringify(kinds))
+  expect(answer).toMatch(/Maximum Subarray|subarray/i)
+  expect(answer).toMatch(/Reading the input/i)
+  expect(kinds.length).toBeGreaterThanOrEqual(3)
+  expect(kinds.filter(k=>/edge/i.test(k)).length).toBeGreaterThanOrEqual(1)
+  expect(await card.getByLabel('Input',{exact:true}).inputValue()).not.toBe('')
+  await cases.getByRole('button',{name:'Run all cases'}).click()
+  const status=card.getByRole('status')
+  await expect(status).toContainText('cases',{timeout:180000})
+  console.log('Run all cases:',await status.innerText())
+  await expect(status).toContainText('completed')
+  await card.getByRole('button',{name:'Explain this run'}).click()
+  await expect(turn.locator('.explanation')).toContainText(/case/i,{timeout:120000})
+  console.log('Live review (first 500 chars):\n'+(await turn.locator('.explanation').innerText()).slice(0,500))
+})

@@ -12,6 +12,7 @@ class FixtureModel:
     def __init__(self):
         self.generate=RunnableLambda(self.respond)
         self.seen=[]
+        self.explained=[]
 
     def respond(self,item):
         samples=json.loads((Path(__file__).parent/"fixtures/turns.json").read_text())
@@ -22,7 +23,8 @@ class FixtureModel:
         text=data["text"]
         key=("repair" if "previous" in data else "error" if "failure" in text else "linked" if "linked" in text
              else "fenced" if "fenced" in text else "malformed" if "malformed" in text
-             else "remember" if "remember" in text else "visual" if "diagram" in text else "standard")
+             else "remember" if "remember" in text else "visual" if "diagram" in text
+             else "cases" if "test cases" in text else "standard")
         sample=samples[key]
         return sample if isinstance(sample,str) else json.dumps(sample)
 
@@ -33,6 +35,7 @@ class FixtureModel:
             for start in range(0,len(reply),7):
                 yield reply[start:start+7]
             return
+        self.explained.append(data)
         recorded=data.get("observed") or data.get("evidence")
         yield "Observed output: " + (json.dumps(recorded,ensure_ascii=False)[:1000] if recorded else "explanation only")
 

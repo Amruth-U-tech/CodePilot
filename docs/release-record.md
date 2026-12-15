@@ -1,6 +1,22 @@
 # CodePilot build report · 8 December 2026
 
-## Shareable prototype · 15 December 2026 (latest)
+## Owner test feedback · 15 December 2026 (latest)
+
+**Owner decisions.** After testing the prototype locally the owner asked for: no shaking while typing; Enter to send; sending an extracted problem or a screenshot without typing; the assistant supplying input and edge-case test cases and teaching how to read input (case and edge-case thinking for every subject); and an index of the 3 newest sandboxes per chat so earlier code can be reopened without spending credits (the 4th expires the 1st). Chats stay independent (no cross-chat context). Python still runs only after the learner's Run or Run all cases gesture.
+
+| Change | Root cause / reason | Paths |
+| --- | --- | --- |
+| Panel shook while typing | The Markdown component map was rebuilt on every render, so React remounted every code block and Mermaid diagram on each keystroke; diagrams collapsed to zero height and re-rendered | extension/src/markdown.tsx: component maps created once, answers memoised, rendered diagrams cached |
+| Enter did not send | The message box had no key handling | conversation.tsx: Enter sends, Shift+Enter adds a line (IME composition respected) |
+| Extracted text needed typed words | Send required typed text | Send is enabled by text, page text or a screenshot; a default question is used; the excerpt is kept in the turn and in compact history so follow-ups know the problem |
+| Screenshots | Not supported | extension/src/image.ts (JPEG re-encode ≤ ~1 MB, preview kept), paste/drop/button; contract `turn.submit.image` (data URL, png/jpeg/webp, ≤ 1.4 MB); backend/app/model.py VISION_PROMPT and image-capable routing (Hugging Face Qwen3 text model skipped; clear message if no model reads images); routes.py message limit 1.6 MB; uvicorn `--ws-max-size 1600000`; the image is dropped from graph state after the draft |
+| AI did not supply input | Sample input lived only in the message; the learner had to paste it | Artifact gains `title` and `tests` (3–6 cases: sample/normal/edge/stress with expected output and why); the first case fills Input; **Run all cases** runs each case in a fresh sandbox and scores pass/fail; one report goes to Explain this run; the review sees the cases and the first answer |
+| Teaching | Prompt asked for examples, not case analysis | prompts.py: case and edge-case thinking for every subject, a "Reading the input" section, function-style problems get a stdin main, screenshot problems are restated |
+| Sandboxes scrolled away | Each answer's card stays at its place in the chat | Sandboxes bar (3 newest per chat, click to jump and highlight); older sandboxes stay readable with Copy code / Reopen; messages refer to the last-used sandbox |
+
+**Checks.** Backend `pytest`: 27 passed, 3 skipped (new tests/test_learning.py: test-case clipping, vision prompt, text-only models skipped for images, own-key image capability, image data-URL contract, test cases reaching the panel and the review). Extension unit: 15 passed (new tests/sandboxes.test.ts: index of three with expiry and reopen, scratch editor joins the index, test cases fill Input and travel with repairs, migration of older chats, verdicts, Run all report within the 64 KiB limit, history keeps excerpts and notes screenshots). Playwright: 9 passed, including new learning.spec.ts (Enter/Shift+Enter, diagram node and article height unchanged while typing, excerpt-only and screenshot-only sends, Run all cases 3 of 4 with the fixture's deliberately wrong expectation, Explain, sandbox index, expiry, jump, reopen and reload). Live (real Gemini, real Pyodide): a screenshot of "Maximum Subarray Sum" was restated, the answer taught the input format, 4 test cases (sample, 2 edge, normal) ran with Run all cases, 4 of 4 passed, and the review explained each case; the image turn went straight to Gemini.
+
+## Shareable prototype · 15 December 2026
 
 **Owner decisions.** Host the backend on Render's free plan with a public mode plus keep local mode; testers may bring their own key (BYOK) and get a small free daily quota on the server's keys otherwise; chat history and memory live in the tester's browser and behave like Gemini/Claude (history list, saved memories the user can see and delete).
 
