@@ -4,7 +4,13 @@ import {mkdir,readFile} from 'node:fs/promises'
 import {extensionId,test} from './browser'
 
 const shots='../output/playwright/planner'
-const shot=(page:Page,name:string)=>page.screenshot({path:`${shots}/${name}.png`,fullPage:true})
+/** Evidence screenshots: retried when Windows briefly locks the file (a scanner), never a test failure. */
+async function shot(page:Page,name:string){
+  for(let attempt=1;;attempt++){
+    try{await page.screenshot({path:`${shots}/${name}.png`,fullPage:true});return}
+    catch(error){if(attempt===3){console.warn(`Screenshot ${name} not saved:`,String(error));return}await page.waitForTimeout(700)}
+  }
+}
 /** Make every revision card due now (as if their day had come). */
 const dueNow=(page:Page)=>page.evaluate(()=>new Promise<number>((resolve,reject)=>{
   const open=indexedDB.open('codepilot-study')
@@ -39,17 +45,34 @@ test('plan a goal, log a chat automatically, revise, undo and back up',async({pr
   // Wizard: goal, every day of the week (so today is a study day), syllabus, AI roadmap.
   await planner.getByRole('button',{name:'Plan a goal'}).click()
   await planner.getByLabel('Goal',{exact:true}).fill('Crack DSA interviews')
+  // The chosen colour shows at once in the header preview (owner feedback: it seemed not to apply).
+  await planner.getByLabel('Rose').check()
+  await expect(planner.locator('.goal-preview')).toHaveAttribute('data-color','rose')
+  await expect(planner.locator('.swatches label.on')).toHaveAttribute('data-color','rose')
   await planner.locator('.days label',{hasText:'Sun'}).click()
   await planner.getByRole('button',{name:'Next'}).click()
   await planner.getByLabel('Syllabus',{exact:true}).fill('Arrays, two pointers, pair sum practice')
+  // Back (and the step bar) return to earlier steps without losing what was typed.
+  await planner.getByRole('button',{name:'Back'}).click()
+  await expect(planner.getByLabel('Goal',{exact:true})).toHaveValue('Crack DSA interviews')
+  await planner.getByRole('button',{name:'Syllabus'}).click()
+  await expect(planner.getByLabel('Syllabus',{exact:true})).toHaveValue('Arrays, two pointers, pair sum practice')
   await planner.getByRole('button',{name:'Build my roadmap'}).click()
   await planner.getByLabel('Backend pairing code').fill('browser-test-only')
   await planner.getByRole('button',{name:'Connect'}).click()
   await expect(planner.getByLabel('Module 1 title')).toHaveValue('Foundations')
+  // Study time is labelled (minutes, with hours for long topics).
+  await expect(planner.locator('.with-unit',{has:planner.getByLabel('Minutes for Two pointers')})).toContainText('min')
+  await expect(planner.getByText('≈ 1 h 30 min',{exact:false})).toBeVisible()
   await planner.getByLabel('Minutes for Two pointers').fill('45')
   await shot(planner,'02-roadmap-draft')
+  await planner.getByRole('button',{name:'Back'}).click()
+  await planner.getByRole('button',{name:'Back to my roadmap'}).click()
+  await expect(planner.getByLabel('Minutes for Two pointers')).toHaveValue('45')
   await planner.getByRole('button',{name:'Create plan'}).click()
   await expect(planner.getByRole('heading',{name:'Crack DSA interviews'})).toBeVisible()
+  // The goal's colour tints the whole planner, not only the header.
+  await expect(planner.locator('.app')).toHaveAttribute('data-color','rose')
   const today=planner.getByRole('region',{name:"Today's plan"})
   await expect(today.locator('.task-title',{hasText:'Arrays and lists'})).toBeVisible()
   await shot(planner,'03-today')
@@ -79,8 +102,16 @@ test('plan a goal, log a chat automatically, revise, undo and back up',async({pr
   await planner.getByRole('link',{name:'Board',exact:true}).click()
   await expect(planner.getByRole('region',{name:'Revising'}).getByText('Two pointers')).toBeVisible()
   await shot(planner,'05-board')
+  // The roadmap opens as a journey: stops, topic markers and the car at the next topic.
   await planner.getByRole('link',{name:'Roadmap',exact:true}).click()
-  await planner.getByRole('link',{name:'Two pointers'}).click()
+  await expect(planner.getByRole('group',{name:/Journey to Crack DSA interviews/})).toBeVisible()
+  await expect(planner.locator('.journey figcaption')).toContainText('Next stop: Arrays and lists')
+  await planner.waitForTimeout(600)
+  await shot(planner,'05b-journey')
+  await planner.getByRole('button',{name:'List',exact:true}).click()
+  await expect(planner.getByRole('link',{name:'Pair sum problems'})).toBeVisible()
+  await planner.getByRole('button',{name:'Journey',exact:true}).click()
+  await planner.getByRole('link',{name:'Two pointers: Revising'}).click()
   await planner.getByRole('tab',{name:'Flashcards'}).click()
   await expect(planner.getByText('When do two pointers work for pair sum?')).toBeVisible()
   await planner.getByRole('tab',{name:'Sources'}).click()
@@ -148,6 +179,11 @@ test('plan a goal, log a chat automatically, revise, undo and back up',async({pr
   await expect(planner.locator('.cal-day.today')).toBeVisible()
   await shot(planner,'10-calendar')
   await planner.getByRole('link',{name:'Settings',exact:true}).click()
+  // The reminder takes any 24-hour time from two dropdowns, and the alarm follows it.
+  await planner.getByLabel('Reminder time hour').selectOption('21')
+  await planner.getByLabel('Reminder time minute').selectOption('47')
+  await expect(planner.getByText(/Next reminder: .* at 21:47/)).toBeVisible()
+  await expect.poll(()=>planner.evaluate(async()=>{const a=await chrome.alarms.get('codepilot-daily');if(!a)return '';const d=new Date(a.scheduledTime);return d.getHours()+':'+d.getMinutes()})).toBe('21:47')
   const download=planner.waitForEvent('download')
   await planner.getByRole('button',{name:'Export backup'}).click()
   const file=await (await download).path()

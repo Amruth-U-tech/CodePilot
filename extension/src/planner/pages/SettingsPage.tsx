@@ -1,15 +1,16 @@
 /** Settings: reminders, revision time, automation, the active goal, and backup / restore. */
 import React,{useRef,useState} from 'react'
 import {db,getSettings,setSettings,TABLES} from '../../study/db'
-import {WEEKDAYS,isDay} from '../../study/dates'
+import {dayKey,isDay,label} from '../../study/dates'
 import {deleteGoal,rescheduleGoal,updateGoal} from '../../study/plan'
 import {downloadJson,exportData,importData,parseBackup} from '../../study/backup'
 import type {Backup} from '../../study/backup'
 import {remove} from '../../study/log'
-import {COLORS} from '../../study/records'
 import type {Goal} from '../../study/types'
 import type {Study} from '../data'
 import {Icon,go,useToast} from '../ui'
+import {ColorPicker,DaysPicker,TimePicker} from '../pickers'
+import {nextAt} from '../../study/remind'
 
 /** Tell the service worker to reschedule the daily reminder after a change. */
 const nudgeReminder=()=>chrome.runtime.sendMessage({type:'codepilot.reminder'}).catch(()=>undefined)
@@ -25,7 +26,9 @@ export function SettingsPage({study}:{study:Study}){
     <section className="card form">
       <h2>Reminders and revision</h2>
       <label className="switch"><input type="checkbox" checked={s.reminders} onChange={e=>void change({reminders:e.target.checked})}/> Daily reminder (a Chrome notification with counts only)</label>
-      <label>Reminder time <input type="time" value={s.reminderTime} onChange={e=>e.target.value&&void change({reminderTime:e.target.value})}/></label>
+      <div className="field-row"><span className="field-label">Reminder time (24-hour)</span>
+        <TimePicker label="Reminder time" value={s.reminderTime} onChange={reminderTime=>void change({reminderTime})}/>
+        {s.reminders&&<small className="muted">Next reminder: {(()=>{const at=nextAt(s.reminderTime);return `${dayKey(at)===study.today?'today':label(dayKey(at),{weekday:'long'})} at ${s.reminderTime}`})()}</small>}</div>
       <label>Revision per day <select value={s.revisionMinutes} onChange={e=>void change({revisionMinutes:Number(e.target.value)})}>
         {[10,15,20,30,45,60].map(m=><option key={m} value={m}>{m} minutes</option>)}</select></label>
       <label className="switch"><input type="checkbox" checked={s.autoReplan} onChange={e=>void change({autoReplan:e.target.checked})}/> Each morning, move unfinished tasks forward</label>
@@ -72,12 +75,10 @@ function GoalSettings({goal}:{goal:Goal}){
     <h2>Goal: {goal.emoji} {goal.title}</h2>
     <label>Title <input value={form.title} maxLength={80} onChange={e=>setForm({...form,title:e.target.value})}/></label>
     <label>Emoji <input value={form.emoji} maxLength={4} onChange={e=>setForm({...form,emoji:e.target.value})} className="short"/></label>
-    <fieldset className="swatches"><legend>Colour</legend>{COLORS.map(c=><label key={c} data-color={c} className={form.color===c?'on':''}>
-      <input type="radio" name="color" value={c} checked={form.color===c} onChange={()=>setForm({...form,color:c})}/><span className="sr">{c}</span></label>)}</fieldset>
+    <ColorPicker value={form.color} onChange={color=>setForm({...form,color})}/>
     <label>Deadline <input type="date" value={form.deadline} onChange={e=>setForm({...form,deadline:e.target.value})}/></label>
     <label>Hours per day <input type="number" min={0.25} max={16} step={0.25} value={form.hoursPerDay} onChange={e=>setForm({...form,hoursPerDay:Number(e.target.value)})}/></label>
-    <fieldset className="days"><legend>Study days</legend>{WEEKDAYS.map((d,i)=><label key={d} className={form.studyDays.includes(i)?'on':''}>
-      <input type="checkbox" checked={form.studyDays.includes(i)} onChange={e=>setForm({...form,studyDays:e.target.checked?[...form.studyDays,i].sort():form.studyDays.filter(x=>x!==i)})}/>{d}</label>)}</fieldset>
+    <DaysPicker value={form.studyDays} onChange={studyDays=>setForm({...form,studyDays})}/>
     <div className="actions">
       <button className="primary" disabled={!dirty||!valid} onClick={async()=>{
         await updateGoal(goal.id,{...form,title:form.title.trim()})

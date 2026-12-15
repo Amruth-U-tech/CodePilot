@@ -1,22 +1,53 @@
-# Render Blueprint: hosted CodePilot API for prototype testers (free plan).
-# Deploy: Render dashboard -> New -> Blueprint -> pick this repository.
-# Secrets marked sync:false are typed into the dashboard, never committed.
+# Render Blueprint: the hosted CodePilot API for testers (free plan).
+#
+# One-time setup (Render dashboard):
+#   1. New -> Blueprint -> connect this GitHub repository (works with a private repository too).
+#   2. When asked, paste the AI keys below that you want the free quota to use. They are
+#      marked sync:false: typed into the dashboard, stored by Render, never committed here.
+#      Leave all three empty to allow only testers' own keys (Settings in the panel).
+#   3. Deploy, then open https://<service>.onrender.com/healthz -> "public": true.
+#   4. Build the extension for that address:  cd extension; npm run package -- https://<service>.onrender.com
+#      and share output/release/codepilot-extension-<version>.zip (README: "Ship it online").
+#
+# The free plan sleeps after ~15 idle minutes; the first request then takes up to a minute
+# (the extension waits for it). Sessions and quota counters reset when it restarts; learners'
+# chats, memory and planners live in their own browsers, so nothing is lost.
 services:
   - type: web
     name: codepilot-api
     runtime: docker
     plan: free
+    # Closest Render region to India; change to oregon, ohio, virginia or frankfurt if needed.
+    region: singapore
     dockerfilePath: ./backend/Dockerfile
     dockerContext: .
     healthCheckPath: /healthz
     autoDeploy: true
+    # Rebuild only when the server changes (extension or docs commits do not redeploy).
+    buildFilter:
+      paths:
+        - backend/app/**
+        - backend/pyproject.toml
+        - backend/uv.lock
+        - backend/Dockerfile
+        - backend/Dockerfile.dockerignore
+        - contracts/events.v1.json
+        - render.yaml
     envVars:
       - key: CODEPILOT_PUBLIC_MODE
         value: "1"
+      # Free AI messages on the server's keys: per tester per day, and for everyone per day.
       - key: CODEPILOT_FREE_MESSAGES_PER_DAY
         value: "10"
       - key: CODEPILOT_FREE_GLOBAL_PER_DAY
         value: "200"
+      # Abuse limits: open conversations at once, and new conversations per tester per hour.
+      - key: CODEPILOT_MAX_SESSIONS
+        value: "300"
+      - key: CODEPILOT_SESSIONS_PER_CLIENT_HOUR
+        value: "30"
+      - key: CODEPILOT_TTL
+        value: "1800"
       - key: HF_MODEL_ID
         value: Qwen/Qwen3-235B-A22B-Instruct-2507
       - key: HF_PROVIDER

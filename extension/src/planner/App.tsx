@@ -89,7 +89,8 @@ function Shell({study}:{study:Study}){
   const days=streak(study.events,study.today)
   const noGoal=!study.goal
   const page=noGoal&&!['setup','settings','log','library'].includes(route.page)?'welcome':route.page
-  return <div className={'app'+(menu?' menu-open':'')}>
+  // The active goal's colour tints the whole planner (rings, bars, calendar, roadmap), not only its header.
+  return <div className={'app'+(menu?' menu-open':'')} data-color={study.goal?.color??'green'}>
     <aside className="side" aria-label="Planner navigation">
       <div className="brand"><span className="mark" aria-hidden="true">⌁</span><b>CodePilot</b><span>Planner</span></div>
       {goals.length>0&&<label className="goal-switch"><span className="sr">Goal</span>

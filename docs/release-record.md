@@ -1,6 +1,23 @@
 # CodePilot build report · 8 December 2026
 
-## Study planner (P8) · 15 December 2026 (latest)
+## Planner feedback, hosting and repository hygiene · 15 December 2026 (latest)
+
+| Owner report | Root cause | Fix | Paths |
+| --- | --- | --- | --- |
+| Goal colour seemed not to select or apply | The colour tinted only the goal header; rings, bars, calendar and roadmap stayed green, and the chosen swatch had only a thin ring | The active goal's colour tints the whole planner; swatches show a tick, grow, and have focus rings; the wizard shows a live header preview | planner/App.tsx, pickers.tsx, pages/Setup.tsx, planner.css |
+| Reminder time could not be set (21:47 became 02:00 or 01:00; no clock) | The browser time box saved each half-typed value, the page re-rendered and reset the field (and could show a 12-hour clock) | Hour (00–23) and minute (00–59) dropdowns save a complete 24-hour time; the next reminder time is shown; the alarm follows | planner/pickers.tsx, pages/SettingsPage.tsx |
+| Could not go back while planning; unlabelled numbers (300, 420) | No clickable steps, an AI answer could pull the wizard forward, and the minutes field had no label | Clickable step bar and Back on every step; a late AI answer is ignored after leaving the step; "Back to my roadmap" keeps edits; Topic / Study time / Type headers, "min" units and hour equivalents | pages/Setup.tsx |
+| Make the roadmap engaging (road trip), keep it light | — | Journey view (default, switchable to List): one static SVG road with a stop per module, topic markers, the car at the next topic and the goal flag; the travelled road is drawn once; geometry is a tested pure function | planner/journey-layout.ts, Journey.tsx, pages/Roadmap.tsx |
+
+**Also fixed.** Revision: a rating change that finished after Next attached to the next card and stalled the session; ratings are now kept per card and Next waits while a change saves. Settings buttons no longer stretch across the card.
+
+**Hosting.** render.yaml: Singapore region, build filter (server files only), documented limits and steps; the Docker base images were checked to exist (python:3.12.16-slim, ghcr.io/astral-sh/uv:0.13.13). New `npm run package -- https://<service>.onrender.com` builds the extension for that server and writes a standard zip (verified with Python's zipfile and Windows Expand-Archive). README "Ship it online".
+
+**Repository hygiene.** Full history scan: no .env, no real key values and no key-shaped strings except a fake unit-test key; no personal paths or e-mail addresses in tracked files. The GitHub repository is public: business and personal PDFs (product plan, interview guide, agent explainer, progress-report copies, duplicate blueprint) are no longer tracked (kept locally, git-ignored), but earlier commits on GitHub still contain them. The owner decides between making the repository private (recommended) or rewriting history.
+
+**Checks.** Backend `pytest` 37 passed; extension unit 37 passed (new journey.test.ts); Playwright 10 passed (planner.spec now covers colour, Back and step bar, labelled minutes, journey view, 24-hour reminder and the alarm time).
+
+## Study planner (P8) · 15 December 2026
 
 **Owner decisions.** Approved the planner architecture: a browser database now and a cloud database later; fully automatic logging with full editing; build it completely; modular, easy-to-debug code. Blueprint section 15 records the design, owners and acceptance checks.
 

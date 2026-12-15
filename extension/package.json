@@ -7,7 +7,8 @@
     "workspace": "node scripts/open-workspace.mjs",
     "build": "tsc --noEmit && vite build && node scripts/bundle-runtime.mjs",
     "test": "vitest run --exclude **/*.spec.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "package": "node scripts/package.mjs"
   },
   "dependencies": {
     "@codemirror/lang-python": "6.2.1",

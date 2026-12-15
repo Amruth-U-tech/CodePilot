@@ -110,30 +110,33 @@ Open it with **Plan studies** / **Planner** in the panel's study strip (or the d
 The planner lives in this browser (no server database): export a backup now and then. A cloud
 sync can be added later because every record has an id, an updated time and an undo-able change log.
 
-## Hosted prototype for testers (Render, free plan)
+## Ship it online (Render free plan + a zip for testers)
 
-The backend has a **public mode** for sharing the prototype: no pairing code, rate-limited anonymous
-sessions, and AI answered by the tester's **own key** or, without one, a small **free daily quota** on
-the server's keys (`CODEPILOT_FREE_MESSAGES_PER_DAY` per client, `CODEPILOT_FREE_GLOBAL_PER_DAY` in total).
-Own keys travel with the session over HTTPS, are held in server memory for that session only and are
-never stored or logged.
+The backend has a **public mode** for sharing: no pairing code, rate-limited anonymous sessions,
+and AI answered by a tester's **own key** or, without one, a small **free daily quota** on the
+server's keys. Own keys travel with the session over HTTPS, live in server memory for that session
+only, and are never stored or logged. Chats, memory and planners stay in each tester's browser.
 
-1. Push this repository to GitHub.
-2. Render → **New → Blueprint** → pick the repository. `render.yaml` creates `codepilot-api` (Docker, free plan).
-3. In the Render dashboard set `GEMINI_API_KEY` / `OPENROUTER_API_KEY` / `HF_TOKEN` (any you want for the free quota; leave empty for own-key-only).
-4. Check `https://<service>.onrender.com/healthz` shows `"public": true`.
-5. Build the extension for that server and share the build:
+1. **Push** this repository to GitHub (a private repository works: Render asks for access).
+2. **Render** → New → **Blueprint** → pick the repository. `render.yaml` creates `codepilot-api`
+   (Docker, free plan, Singapore region, health check `/healthz`, redeploys only when server files change).
+3. When Render asks, paste the keys you want the free quota to use (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`,
+   `HF_TOKEN`; any or none). They are stored by Render, never in the repository.
+4. Open `https://<service>.onrender.com/healthz`: it should show `"public": true` and `"ai_available": true`.
+5. **Package the extension** for that address (builds and zips in one step):
    ```powershell
    cd extension
-   $env:CODEPILOT_API = "https://<service>.onrender.com"; npm run build
-   Compress-Archive dist ..\codepilot-extension.zip
+   npm run package -- https://<service>.onrender.com
    ```
-   Testers unzip it and use **Load unpacked** (or publish it to the Edge/Chrome stores). They can also change the server in ⚙ Settings.
+   This writes `output/release/codepilot-extension-<version>.zip` (git-ignored).
+6. **Testers**: unzip it, open `chrome://extensions`, switch on **Developer mode**, **Load unpacked** and
+   pick the unzipped folder, then pin CodePilot and click it. Every copy has the same extension ID (the
+   manifest carries its public key), which is what the server accepts.
 
-The free plan sleeps after ~15 idle minutes; the first message after that waits up to a minute while it wakes.
-Free-quota counters and sessions live in memory and reset when the service restarts; chat history and memory
-are safe because they live in each tester's browser. Only `https://*.onrender.com` and local servers are
-allowed by the extension's permissions.
+Limits to expect on the free plan: the service sleeps after ~15 idle minutes and the first message
+then waits up to a minute; free-quota counters and sessions reset when it restarts. Only
+`https://*.onrender.com` and local servers are allowed by the extension's permissions; testers can
+change the server address in the panel's ⚙ Settings.
 
 ## Tests
 

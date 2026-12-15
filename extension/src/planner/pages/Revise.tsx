@@ -24,12 +24,12 @@ import {SandboxRunner} from '../runner'
 interface Done {cardId:string;grade:Grade;eventId:string}
 const GRADE_NAME:Record<Grade,string>={1:'Again',2:'Hard',3:'Good',4:'Easy'}
 
-function Rated({done,card,onChange,onNext}:{done:Done;card?:ReviewCard;onChange:(g:Grade)=>void;onNext:()=>void}){
+function Rated({done,card,saving,onChange,onNext}:{done:Done;card?:ReviewCard;saving:boolean;onChange:(g:Grade)=>void;onNext:()=>void}){
   return <motion.div className="rated" initial={{opacity:0,y:8}} animate={{opacity:1,y:0}}>
     <p>Rated <b>{GRADE_NAME[done.grade]}</b>{card?` · next review ${label(dayKey(card.due),{weekday:'short',month:'short',day:'numeric'})}`:''}</p>
     <div className="grades" role="group" aria-label="Change rating">{GRADES.map(g=><button key={g.grade} className={g.grade===done.grade?'selected':''}
-      onClick={()=>onChange(g.grade)}>{g.label}</button>)}</div>
-    <button className="primary" autoFocus onClick={onNext}>Next <Icon name="right" size={16}/></button>
+      disabled={saving} onClick={()=>onChange(g.grade)}>{g.label}</button>)}</div>
+    <button className="primary" autoFocus disabled={saving} onClick={onNext}>{saving?'Saving…':'Next'} <Icon name="right" size={16}/></button>
   </motion.div>
 }
 
@@ -59,8 +59,9 @@ export function Revise({study}:{study:Study}){
   const [index,setIndex]=useState(0)
   const [revealed,setRevealed]=useState(false)
   const [blank,setBlank]=useState(true)
-  const [done,setDone]=useState<Done|null>(null)
-  const [history,setHistory]=useState<Done[]>([])
+  // Ratings by card: a change that finishes late can only ever update its own card.
+  const [rated,setRated]=useState<Record<string,Done>>({})
+  const [saving,setSaving]=useState(false)
   const [quiz,setQuiz]=useState<Map<string,QuizQuestion[]>|null>(null)
   const [quizFailed,setQuizFailed]=useState(false)
   // The card already rated: a double key press or click must not rate it twice.
@@ -70,22 +71,27 @@ export function Revise({study}:{study:Study}){
   position.current={ids,index}
   const plan=dueQueue(study.cards,study.today,study.settings.revisionMinutes)
   const card=ids?study.cards.find(c=>c.id===ids[index]):undefined
+  const done=card?rated[card.id]??null:null
+  const keep=(d:Done)=>setRated(r=>({...r,[d.cardId]:d}))
   const topic=card?study.topics.find(t=>t.id===card.topicId):undefined
   const item=card?.libraryId?study.library.find(l=>l.id===card.libraryId):undefined
 
   async function rate(grade:Grade,extra:{score?:number;auto?:boolean}={}){
     if(!card||ratedId.current===card.id)return
     ratedId.current=card.id
+    const id=card.id
     const entry=await reviewCard(card,grade,extra)
-    setDone({cardId:card.id,grade,eventId:entry.id})
+    keep({cardId:id,grade,eventId:entry.id})
   }
   async function change(grade:Grade){
-    if(!done||done.grade===grade)return
-    await remove(done.eventId)
-    const fresh=await db.cards.get(done.cardId)
-    if(!fresh)return
-    const entry=await reviewCard(fresh,grade)
-    setDone({cardId:fresh.id,grade,eventId:entry.id})
+    const current=done
+    if(!current||current.grade===grade||saving)return
+    setSaving(true)
+    try{
+      await remove(current.eventId)
+      const fresh=await db.cards.get(current.cardId)
+      if(fresh)keep({cardId:fresh.id,grade,eventId:(await reviewCard(fresh,grade)).id})
+    }finally{setSaving(false)}
   }
   /**
    * Move on from the card `from`. A click that comes from an earlier render (a double click,
@@ -95,8 +101,7 @@ export function Revise({study}:{study:Study}){
     const at=position.current
     if(!at.ids||from!==at.ids[at.index])return
     position.current={ids:at.ids,index:at.index+1}
-    if(done)setHistory(h=>[...h,done])
-    setDone(null);setRevealed(false);setBlank(true)
+    setRevealed(false);setBlank(true)
     setIndex(i=>i+1)
   }
   // Flashcard keys: Space shows the answer, 1–4 rate it.
@@ -147,12 +152,12 @@ export function Revise({study}:{study:Study}){
   }
 
   if(!card||index>=ids.length){
-    const all=[...history,...(done?[done]:[])]
+    const all=Object.values(rated)
     return <div className="revise-end"><motion.section className="card hero-card" initial={{scale:0.97,opacity:0}} animate={{scale:1,opacity:1}}>
       <span className="hero-emoji" aria-hidden="true">🎉</span><h2>Revision done</h2>
       <p>{all.length} item{all.length===1?'':'s'} reviewed: {([4,3,2,1] as Grade[]).map(g=>`${all.filter(d=>d.grade===g).length} ${GRADE_NAME[g]}`).join(' · ')}</p>
       <div className="actions"><button className="primary" onClick={()=>go('today')}>Back to Today</button>
-        <button onClick={()=>{setIds(null);setIndex(0);setHistory([]);setDone(null);ratedId.current=''}}>Check for more</button></div>
+        <button onClick={()=>{setIds(null);setIndex(0);setRated({});ratedId.current=''}}>Check for more</button></div>
     </motion.section></div>
   }
 
@@ -189,7 +194,7 @@ export function Revise({study}:{study:Study}){
             const s=r.judged?r.passed/r.judged:0
             void rate(s>=1?3:s>=0.5?2:1,{score:s,auto:true})}}/>
         </div>:<p className="muted">This sandbox was removed from the Library. <button onClick={()=>void rate(3)}>Mark reviewed</button></p>)}
-        {done&&<Rated done={done} card={study.cards.find(c=>c.id===done.cardId)} onChange={g=>void change(g).catch(e=>toast(String(e)))} onNext={()=>next(done.cardId)}/>}
+        {done&&<Rated done={done} card={study.cards.find(c=>c.id===done.cardId)} saving={saving} onChange={g=>void change(g).catch(e=>toast(String(e)))} onNext={()=>next(done.cardId)}/>}
       </motion.section>
 
   </div>

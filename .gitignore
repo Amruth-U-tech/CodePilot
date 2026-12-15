@@ -9,3 +9,17 @@ dist/
 test-results/
 playwright-report/
 output/release/
+
+# Private documents (business plan, interview prep, personal notes, report copies).
+# Kept on this computer, never pushed. (Engineering docs stay tracked: README, blueprint, docs/.)
+/output/pdf/CodePilot_Product_Plan_v2.pdf
+/output/pdf/CodePilot_Interview_Guide.pdf
+/output/pdf/CodePilot_Agent_Explained.pdf
+/output/pdf/Core_CS_Rapid_Revision.pdf
+/output/pdf/IMPLEMENTATION_PROGRESS_REPORT.pdf
+/IMPLEMENTATION_PROGRESS_REPORT.pdf
+/PROJECT_BLUEPRINT (1).pdf
+# Local secrets of any name
+*.env
+.env.*
+!.env.example

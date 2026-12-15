@@ -1,5 +1,5 @@
 /** Roadmap: modules in order with their topics; rename, re-time, reorder, add and delete in place. */
-import React,{useState} from 'react'
+import React,{useEffect,useState} from 'react'
 import {db,now,revert,snapshot} from '../../study/db'
 import {dayKey,label} from '../../study/dates'
 import {mastery} from '../../study/progress'
@@ -11,6 +11,7 @@ import type {Status,Topic} from '../../study/types'
 import {outline} from '../data'
 import type {Study} from '../data'
 import {Icon,Ring,StatusPill,go,minutesText,pct,useToast} from '../ui'
+import {JourneyMap} from '../Journey'
 
 /** Text that turns into an input on click; Enter or leaving the field saves. */
 export function InlineText({value,onSave,label:aria,className}:{value:string;onSave:(v:string)=>void;label:string;className?:string}){
@@ -23,8 +24,16 @@ export function InlineText({value,onSave,label:aria,className}:{value:string;onS
 }
 const STATUSES:Status[]=['todo','learning','revising','mastered']
 
+type View='journey'|'list'
+function useView():[View,(v:View)=>void]{
+  const [view,setView]=useState<View>(()=>{try{return localStorage.getItem('codepilot.roadmapView')==='list'?'list':'journey'}catch{return 'journey'}})
+  useEffect(()=>{try{localStorage.setItem('codepilot.roadmapView',view)}catch{/* private window */}},[view])
+  return [view,setView]
+}
+
 export function Roadmap({study}:{study:Study}){
   const toast=useToast()
+  const [view,setView]=useView()
   const goal=study.goal!
   const modules=outline(study)
   const tasksByTopic=new Map<string,string[]>()
@@ -60,11 +69,15 @@ export function Roadmap({study}:{study:Study}){
   }
   return <div className="roadmap">
     <div className="page-head"><h2>Roadmap</h2><div className="actions">
+      <div className="segmented" role="group" aria-label="Roadmap view">
+        <button aria-pressed={view==='journey'} onClick={()=>setView('journey')}><Icon name="roadmap" size={16}/> Journey</button>
+        <button aria-pressed={view==='list'} onClick={()=>setView('list')}><Icon name="log" size={16}/> List</button></div>
       <button onClick={()=>void replan()} title="Rebuild the calendar from today for topics not yet revising or mastered"><Icon name="calendar" size={16}/> Re-plan calendar</button>
-      <button onClick={()=>void addModule()}><Icon name="plus" size={16}/> Module</button></div></div>
+      {view==='list'&&<button onClick={()=>void addModule()}><Icon name="plus" size={16}/> Module</button>}</div></div>
     {goal.summary&&<p className="summary">{goal.summary}</p>}
     {goal.tips.length>0&&<ul className="tips">{goal.tips.map(t=><li key={t}><Icon name="sparkles" size={14}/> {t}</li>)}</ul>}
-    <ol className="modules">{modules.map(({module,topics},m)=>{
+    {view==='journey'&&<JourneyMap study={study}/>}
+    {view==='list'&&<ol className="modules">{modules.map(({module,topics},m)=>{
       const finished=topics.filter(t=>t.status==='revising'||t.status==='mastered').length
       const days=topics.flatMap(t=>tasksByTopic.get(t.id)??[]).sort()
       return <li key={module.id} className={'module'+(module.inbox?' inbox':'')}>
@@ -98,6 +111,6 @@ export function Roadmap({study}:{study:Study}){
               <button className="ghost icon-only" aria-label={'Delete topic '+t.title} onClick={()=>void deleteTopic(t)}><Icon name="trash" size={15}/></button>
             </span>
           </li>})}</ul>
-      </li>})}</ol>
+      </li>})}</ol>}
   </div>
 }
