@@ -31,7 +31,8 @@ await fs.cp('licenses',notices,{recursive:true})
 const lock=JSON.parse(await fs.readFile('package-lock.json','utf8'))
 for(const [dir,pkg] of Object.entries(lock.packages)){
   if(!dir||pkg.dev)continue
-  const names=await fs.readdir(dir)
+  // Optional platform packages (for example pdf.js's Node canvas for other systems) may be absent.
+  const names=await fs.readdir(dir).catch(error=>{if(error.code==='ENOENT'&&pkg.optional)return [];throw error})
   for(const name of names.filter(n=>/^(license|copying|notice)(\..*)?$/i.test(n))){
     const source=path.join(dir,name)
     if((await fs.stat(source)).isFile()){

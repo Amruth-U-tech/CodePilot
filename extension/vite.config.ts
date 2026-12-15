@@ -22,7 +22,7 @@ export default defineConfig({
     }
   }],
   build: { target: 'es2022', rollupOptions: {
-    input: { panel: resolve('panel.html'), background: resolve('src/background.ts'), sandbox: resolve('sandbox.html') },
+    input: { panel: resolve('panel.html'), planner: resolve('planner.html'), background: resolve('src/background.ts'), sandbox: resolve('sandbox.html') },
     output: { entryFileNames: '[name].js' }
   } }
 })

@@ -1,3 +1,4 @@
+import re
 from hashlib import sha256
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -24,6 +25,20 @@ class Case(BaseModel):
     why: str = Field(max_length=300)
 
 
+class TopicTag(BaseModel):
+    """What a turn is about, for the learner's study log: a plan topic id, or a short name."""
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default="", max_length=40)
+    name: str = Field(default="", max_length=80)
+    subject: str = Field(default="", max_length=60)
+
+
+class Flashcard(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    front: str = Field(max_length=300)
+    back: str = Field(max_length=600)
+
+
 class Artifact(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(max_length=60000)
@@ -31,7 +46,34 @@ class Artifact(BaseModel):
     source: str = Field(max_length=65536)
     title: str = Field(default="", max_length=60)
     tests: list[Case] = Field(default_factory=list)
+    topic: TopicTag = Field(default_factory=TopicTag)
+    flashcards: list[Flashcard] = Field(default_factory=list)
     remember: list[str] = Field(default_factory=list)
+
+    @field_validator("topic", mode="before")
+    @classmethod
+    def clip_topic(cls, value):
+        if not isinstance(value, dict):
+            return {"name": text(value, 80).strip()} if isinstance(value, str) else {}
+        clean = {key: " ".join(text(value.get(key), 200).split())[:limit] for key, limit in (("id", 40), ("name", 80), ("subject", 60))}
+        if not re.fullmatch(r"[A-Za-z0-9]{0,40}", clean["id"]):
+            clean["id"] = ""
+        return clean
+
+    @field_validator("flashcards", mode="before")
+    @classmethod
+    def clip_flashcards(cls, value):
+        if not isinstance(value, list):
+            return []
+        cards = [{"front": text(item.get("front"), 300).strip(), "back": text(item.get("back"), 600).strip()}
+                 for item in value if isinstance(item, dict)]
+        return [card for card in cards if card["front"] and card["back"]][:3]
+
+    def study_signal(self) -> dict | None:
+        """The study.signal payload, or None when the answer names no topic and no flashcards."""
+        if not (self.topic.id or self.topic.name or self.flashcards):
+            return None
+        return {"topic": self.topic.model_dump(), "flashcards": [card.model_dump() for card in self.flashcards]}
 
     @field_validator("remember", mode="before")
     @classmethod

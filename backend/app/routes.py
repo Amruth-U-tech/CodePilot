@@ -174,7 +174,10 @@ async def dispatch(s,event):
         s.start_turn(turn)
         s.active=turn
         s.history.append({"learner":p["text"][:2048]+(" [screenshot attached]" if p.get("image") else "")})
-        s.task=asyncio.create_task(invoke(s,turn,{"prompt":prompt,"history":history,"memory":memory,"repaired":False}))
+        value={"prompt":prompt,"history":history,"memory":memory,"repaired":False}
+        if p.get("plan"):
+            value["plan"]=p["plan"]
+        s.task=asyncio.create_task(invoke(s,turn,value))
     elif kind=="run.result":
         if p["status"] not in {"completed","python_error","timed_out","cancelled","output_limit","resource_limit","runtime_unavailable"}:
             raise ValueError("Unknown terminal status")

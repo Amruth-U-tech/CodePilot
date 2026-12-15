@@ -1,8 +1,11 @@
 # CodePilot AI
 
-A Python learning workspace in Chrome's side panel. A learner asks about a selected or pasted
-problem, gets an editable Python program, presses **Run** to execute it in a fresh in-browser
-Pyodide (WebAssembly) environment, and can ask the assistant to explain the observed result.
+A Python learning workspace in Chrome's side panel, with a study planner in its own tab. A
+learner asks about a selected or pasted problem, gets an editable Python program with test cases,
+presses **Run** to execute it in a fresh in-browser Pyodide (WebAssembly) environment, and can ask
+the assistant to explain the observed result. The planner turns a goal and deadline into a
+roadmap and calendar, logs what the learner studies in any chat automatically, and schedules
+revision with spaced repetition.
 
 - Design and scope: [PROJECT_BLUEPRINT.md](PROJECT_BLUEPRINT.md) (PDF: `output/pdf/PROJECT_BLUEPRINT.pdf`)
 - Evidence and open release gates: [docs/release-record.md](docs/release-record.md)
@@ -18,6 +21,8 @@ Pyodide (WebAssembly) environment, and can ask the assistant to explain the obse
 | Agent | LangGraph (state, routing, interrupt/resume) + LangChain (prompts, parsing, tools) | `backend/app/agent.py` |
 | Model | LangChain `ChatOpenAI` with ordered fallbacks: Hugging Face router (`Qwen/Qwen3-235B-A22B-Instruct-2507`) → Google Gemini → OpenRouter → "no AI model available" (local editing and Run keep working) | `backend/app/model.py` |
 | Contract | JSON Schema shared by both sides | `contracts/events.v1.json` |
+| Study planner | Planner tab (React, Motion, dnd-kit, hand-made SVG charts) over a browser database (Dexie on IndexedDB) shared by the panel, the planner and the service worker; FSRS revision (ts-fsrs); pdf.js and MiniSearch for topic sources | `extension/src/planner`, `extension/src/study` |
+| Planner AI | REST endpoints for a roadmap, a revision quiz and a topic guide (same sessions, own keys and quota as chat) | `backend/app/study.py`, `backend/app/study_routes.py` |
 
 Python never runs on the server and never runs without the learner pressing **Run**. Each Run
 gets a new frame, worker, interpreter and in-memory filesystem (60 s startup allowance, 5 s
@@ -91,6 +96,20 @@ and the panel open (it does not touch your everyday profile).
 
 Without the backend the panel still works as a local Python runner.
 
+## 5. Study planner
+
+Open it with **Plan studies** / **Planner** in the panel's study strip (or the daily reminder).
+
+1. **New goal**: the goal, deadline, hours per day, study days and level, then a syllabus (paste it, add a PDF or a screenshot). **Build my roadmap** asks the AI for modules and topics sized to your available time; edit anything, then **Create plan** fills the calendar (daily study blocks, a revision block, and mock-test days before the deadline). **Start without AI** gives an empty roadmap to fill yourself.
+2. **Automatic log, always editable.** Every chat message carries a short plan summary (switch off in Settings), and the AI names the topic of each answer: the chat's topic chip follows it (or pick one; your choice sticks). Questions, answers, runs, Run all cases results, panel study time (while the panel is visible and in use) and focus-timer sessions are logged. Rules then act on their own: a topic moves To learn → Learning → Revising → Mastered, a first revision is scheduled for tomorrow, up to 3 flashcards per answer are added, a fully passing sandbox is saved to the **Library**, today's tasks tick themselves, and unfinished tasks move forward each morning. Every automatic action can be undone from the **Log**, and any entry can be re-tagged, re-timed or deleted.
+3. **Revise**: today's due items within your daily minutes (FSRS). Topics get a short AI quiz (rated from your score), flashcards are rated by you (Space, then 1–4), saved sandboxes are redone and rated from Run all cases. Every rating can be changed.
+4. **Today, Roadmap, Board, Calendar, Dashboard**: today's plan, revision and focus timer; modules and topics (rename, re-time, reorder); status columns (drag or menu); a week of tasks (drag between days); streak, hours per week, an activity heatmap, mastery by module, weak topics and an on-track meter. **Ctrl+K** searches pages, topics and actions. Light and dark themes.
+5. **Topic pages** (the NotebookLM part): notes in Markdown, **sources** (paste text, upload a PDF or text file), a one-time **topic guide** made from them, flashcards, saved sandboxes and activity. Chats tagged with that topic receive the best-matching passages (searched in the browser) and cite them.
+6. **Settings**: daily reminder (a Chrome notification with counts only) and time, revision minutes, morning re-plan, plan sharing, the goal itself (re-plans the calendar), and **Export / Import backup** (one JSON file with the planner, chats and memory; API keys are never exported).
+
+The planner lives in this browser (no server database): export a backup now and then. A cloud
+sync can be added later because every record has an id, an updated time and an undo-able change log.
+
 ## Hosted prototype for testers (Render, free plan)
 
 The backend has a **public mode** for sharing the prototype: no pairing code, rate-limited anonymous
@@ -120,8 +139,8 @@ allowed by the extension's permissions.
 
 ```powershell
 cd backend;   uv run pytest -q                     # API, sessions, agent graph (deterministic fixture model)
-cd extension; npm test                             # Vitest: protocol, store, settings, memory, history
-cd extension; npm run build; npm run test:e2e      # Playwright: packaged extension, real Pyodide, fixture API
+cd extension; npm test                             # Vitest: protocol, store, settings, memory, history, study planner (fake IndexedDB)
+cd extension; npm run build; npm run test:e2e      # Playwright: packaged extension, real Pyodide, fixture API, planner end to end
 ```
 
 The Playwright suite starts the fixture API itself on port 8765, so stop any running API first.
@@ -152,7 +171,8 @@ from `extension/dist`; Python execution stays in the browser.
 
 - Python only; the bundled standard library only (no package installation).
 - One learner, one local API process, in-memory sessions (a restart ends conversations; drafts stay in the panel until Chrome closes).
-- Hosted inference sends the prompt, approved excerpt or screenshot, relevant source and bounded output to whichever provider answers (Hugging Face and its selected inference provider, Google, or OpenRouter and its upstream model host). Screenshots are re-encoded as JPEG in the panel (at most about 1 MB) and only a small preview is kept in chat history.
+- The study planner is stored in this browser's extension database only; removing the extension or clearing its data deletes it (use Export backup). Reminders need Chrome to be running. Scanned PDFs without a text layer cannot be read as sources.
+- Hosted inference sends the prompt, approved excerpt or screenshot, plan summary, matching topic-source passages, relevant source and bounded output to whichever provider answers (Hugging Face and its selected inference provider, Google, or OpenRouter and its upstream model host). Screenshots are re-encoded as JPEG in the panel (at most about 1 MB) and only a small preview is kept in chat history.
 
 ## Troubleshooting and rollback
 

@@ -10,7 +10,9 @@ export interface Card {id:string;turn:string;source:string;stdin:string;revision
 export interface Turn {id:string;question:string;answer:string;explanation:string;error:string;card?:Card;request?:{run_id:string;digest:string};done?:boolean
   context?:string;image?:string}
 /** live: ids of the sandboxes kept in this chat's index (oldest first); active: the one the learner is using. */
-export interface Chat {id:string;title:string;session?:Session;seq:number;turns:Turn[];outbox?:Packet;updated?:number;live?:string[];active?:string}
+export interface Chat {id:string;title:string;session?:Session;seq:number;turns:Turn[];outbox?:Packet;updated?:number;live?:string[];active?:string
+  /** The study topic this chat is about (set by the AI's topic signal, or by the learner, which locks it). */
+  topicId?:string;topicLocked?:boolean}
 export interface HistoryItem {role:'learner'|'assistant'|'code'|'run'|'explanation';text:string}
 export interface State {current:string;chats:Chat[]}
 export const uid=()=>crypto.randomUUID()

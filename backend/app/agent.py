@@ -23,12 +23,18 @@ class State(TypedDict, total=False):
     prompt: dict
     history: list
     memory: list
+    plan: dict
     artifact: dict
     message: str
     request: dict
     result: dict
     repaired: bool
     branch: str
+
+
+def plan_of(state: State) -> dict:
+    """The learner's study plan summary, when the panel shared one."""
+    return {"learner_plan": state["plan"]} if state.get("plan") else {}
 
 
 def json_text(raw: str, complete: bool = True) -> str:
@@ -41,9 +47,36 @@ def json_text(raw: str, complete: bool = True) -> str:
     start = raw.find("{")
     if start < 0:
         return raw
-    body = raw[start:]
+    body = repair_escapes(raw[start:])
     end = body.rfind("}")
     return body[:end + 1] if complete and end >= 0 else body
+
+
+HEX4 = re.compile(r"[0-9a-fA-F]{4}")
+
+
+def repair_escapes(text: str) -> str:
+    r"""Keep LaTeX backslashes that a model forgot to double inside JSON strings.
+
+    JSON allows \" \\ \/ \b \f \n \r \t and \uXXXX. Any other backslash (\( \[ \alpha
+    \sum \underline) would make the reply invalid, so it is doubled. \b, \f or \r right
+    before a letter is LaTeX too (\beta, \frac, \right): a model never means backspace,
+    form feed or carriage return there. \n and \t are left alone (newlines and tabs).
+    """
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch != "\\" or i + 1 >= n:
+            out.append(ch)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        after = text[i + 2] if i + 2 < n else ""
+        valid = (nxt in '"\\/nt' or (nxt in "bfr" and not after.isalpha())
+                 or (nxt == "u" and HEX4.fullmatch(text[i + 2:i + 6]) is not None))
+        out.append(("\\" if valid else "\\\\") + nxt)
+        i += 2
+    return "".join(out)
 
 
 def parse_artifact(raw: str) -> Artifact:
@@ -90,8 +123,11 @@ def build_graph():
         final = ONLY_PYTHON if answer.language == "unsupported" else answer.message
         if final.startswith(shown):
             rest = final[len(shown):]
+        elif shown:
+            # The streamed reply stopped early or was unusable; the learner already saw part of it.
+            rest = "\n\n---\n_The reply above was incomplete. Here is the full answer:_\n\n" + final
         else:
-            rest = ("\n" if shown else "") + final
+            rest = final
         if rest:
             await say(rest)
         return answer
@@ -99,7 +135,7 @@ def build_graph():
     async def draft(state: State, config: RunnableConfig):
         emit = config["configurable"]["emit"]
         data = {**state["prompt"], "history": state.get("history", []),
-                "learner_memory": state.get("memory", [])}
+                "learner_memory": state.get("memory", []), **plan_of(state)}
         if state.get("repaired"):
             data.update(previous=state["artifact"]["source"], observed=state["result"])
         elif data["mode"] in ("explain", "review"):
@@ -111,6 +147,8 @@ def build_graph():
         answer = await generate(data, emit)
         if answer.remember:
             await emit("memory.saved", {"items": answer.remember})
+        if signal := answer.study_signal():
+            await emit("study.signal", signal)
         if answer.language != "python":
             return {"branch": "done"}
         artifact = make_artifact.invoke({"source": answer.source, "title": answer.title,
@@ -141,7 +179,8 @@ def build_graph():
                        "question": state["prompt"]["text"], "tutor_answer": state.get("message", ""),
                        "tests": state["artifact"].get("tests", []),
                        "style": state["prompt"].get("style", "detailed"),
-                       "history": state.get("history", []), "learner_memory": state.get("memory", [])},
+                       "history": state.get("history", []), "learner_memory": state.get("memory", []),
+                       **plan_of(state)},
                       config["configurable"]["emit"], PARAGRAPH if state.get("repaired") else "")
         repair = state["result"]["status"] == "python_error" and not state.get("repaired")
         return {"branch": "repair" if repair else "done", "repaired": True}

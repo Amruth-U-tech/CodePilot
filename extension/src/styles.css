@@ -70,3 +70,8 @@
 .attach-shot img{max-height:64px;max-width:120px;border-radius:5px;border:1px solid #c5d6c2}
 .attach-shot figcaption{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px}
 footer.drop{outline:2px dashed #38775d;outline-offset:-4px}
+/* Study plan strip: chat topic, streak, today's work, planner link */
+.today-strip{display:flex;gap:6px;align-items:center;padding:6px 13px;border-bottom:1px solid #d0d9cd;background:#f1f6ee;flex-shrink:0;flex-wrap:wrap}
+.today-strip select{flex:1;min-width:120px;max-width:58%;font-size:12px;padding:3px 6px}
+.today-meta{font-size:12px;color:#3d5a50;white-space:nowrap;margin-left:auto}
+.today-strip button{font-size:12px;padding:3px 9px}

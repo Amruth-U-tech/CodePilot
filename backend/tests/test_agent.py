@@ -138,3 +138,45 @@ def test_falls_back_to_openrouter_then_reports_no_model(monkeypatch):
     keys(monkeypatch)
     with pytest.raises(model.NoModelAvailable):
         collect(model.HostedModel().stream("x",{}))
+
+def test_latex_backslashes_a_model_forgot_to_escape_still_parse():
+    from app.agent import json_text, parse_artifact, repair_escapes
+    raw = r'{"message": "Use $\frac{a}{b}$, \(x^2\), $\alpha \leq \beta$ and \[\sum_i i\] or \right.", "language": "text", "source": ""}'
+    assert parse_artifact(raw).message == r"Use $\frac{a}{b}$, \(x^2\), $\alpha \leq \beta$ and \[\sum_i i\] or \right."
+    valid = r'{"s": "line\nnext\t\"quoted\" \\ é \/ end\r\n"}'
+    assert repair_escapes(valid) == valid
+    import json
+    assert json.loads(json_text(valid))["s"] == 'line\nnext\t"quoted" \\ é / end\r\n'
+    assert repair_escapes("cut off at a backslash \\") == "cut off at a backslash \\"
+
+
+def test_a_cut_off_stream_is_followed_by_the_full_answer_with_a_note(monkeypatch):
+    import asyncio, json
+    from app import agent
+    from app.agent import build_graph
+    full = {"message": "The complete explanation.", "language": "text", "source": ""}
+    class Model:
+        async def stream(self, instruction, data):
+            yield '{"message": "A first dra'       # the stream ends early, mid-message
+        class generate:
+            @staticmethod
+            async def ainvoke(item):
+                return json.dumps(full)
+    monkeypatch.setattr(agent.provider, "model", Model())
+    said = []
+    async def emit(kind, payload):
+        said.append((kind, payload))
+    graph = build_graph()
+    asyncio.run(graph.ainvoke({"prompt": {"text": "explain", "context": "", "source": "", "mode": "solve", "evidence": ""},
+                               "history": [], "memory": [], "repaired": False},
+                              config={"configurable": {"thread_id": "t", "emit": emit}}))
+    text = "".join(p["text"] for k, p in said if k == "assistant.delta")
+    assert text.startswith("A first dra") and "_The reply above was incomplete. Here is the full answer:_" in text
+    assert text.endswith("The complete explanation.")
+    # When the full answer continues what was already shown, it simply continues.
+    said.clear()
+    full["message"] = "A first draft that is now complete."
+    asyncio.run(build_graph().ainvoke({"prompt": {"text": "explain", "context": "", "source": "", "mode": "solve", "evidence": ""},
+                                       "history": [], "memory": [], "repaired": False},
+                                      config={"configurable": {"thread_id": "t2", "emit": emit}}))
+    assert "".join(p["text"] for k, p in said if k == "assistant.delta") == "A first draft that is now complete."

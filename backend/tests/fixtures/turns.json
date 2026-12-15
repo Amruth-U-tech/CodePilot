@@ -70,5 +70,80 @@
         "why": "Shows how a failing case looks"
       }
     ]
+  },
+  "study": {
+    "message": "### Two pointers\nMove one pointer from each end of the sorted list.",
+    "language": "python",
+    "source": "nums = list(map(int, input().split()))\ntarget = int(input())\ni, j = 0, len(nums) - 1\nwhile i < j:\n    s = nums[i] + nums[j]\n    if s == target:\n        print(i, j)\n        break\n    if s < target:\n        i += 1\n    else:\n        j -= 1\nelse:\n    print(-1)\n",
+    "title": "Pair sum · two pointers",
+    "tests": [
+      {
+        "name": "Example",
+        "kind": "sample",
+        "input": "1 2 4 7\n6",
+        "expected": "1 2",
+        "why": "The example"
+      },
+      {
+        "name": "No pair",
+        "kind": "edge",
+        "input": "1 2\n10",
+        "expected": "-1",
+        "why": "Nothing adds up"
+      }
+    ],
+    "topic": {
+      "id": "",
+      "name": "Two pointers",
+      "subject": "DSA"
+    },
+    "flashcards": [
+      {
+        "front": "When do two pointers work for pair sum?",
+        "back": "When the list is sorted."
+      },
+      {
+        "front": "Two-pointer pair sum time complexity?",
+        "back": "O(n)"
+      }
+    ]
+  },
+  "plan": {
+    "title": "Four weeks of DSA",
+    "summary": "Arrays first, then two pointers, then practice.",
+    "tips": [
+      "Revise daily",
+      "Write tests first"
+    ],
+    "modules": [
+      {
+        "title": "Foundations",
+        "topics": [
+          {
+            "title": "Arrays and lists",
+            "minutes": 90,
+            "why": "Everything builds on them",
+            "kind": "learn"
+          },
+          {
+            "title": "Two pointers",
+            "minutes": 60,
+            "why": "Linear-time pair problems",
+            "kind": "learn"
+          }
+        ]
+      },
+      {
+        "title": "Practice",
+        "topics": [
+          {
+            "title": "Pair sum problems",
+            "minutes": 45,
+            "why": "Apply two pointers",
+            "kind": "practice"
+          }
+        ]
+      }
+    ]
   }
 }

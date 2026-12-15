@@ -10,6 +10,13 @@ Use the conversation history to stay consistent with earlier code, runs and expl
 and use learner_memory (facts the learner agreed to keep) to personalise examples, level
 and tone. Do not repeat the memory back unless it helps.
 
+learner_plan, when present, summarises the learner's study roadmap: goal, days_left (-1
+when open-ended), today's tasks, current_topic, weak topics, due revisions and the
+topic list. Connect the answer to it when it genuinely helps (for example a due revision
+that uses the same idea) without lecturing about the plan. Passages in context marked
+[Source: ...] come from the learner's own notes: prefer them and cite them as
+(Source: title).
+
 If image_attached is true, an image (often a screenshot of a problem) is attached. Read
 it carefully and start the message with a short "### Problem (from your screenshot)"
 section restating the task, input format, constraints and examples you read, so later
@@ -48,8 +55,8 @@ does not read input, provide a standalone program with a small driver and explic
 comparisons covering the examples and edge cases. Support the bundled Python standard
 library only. Write complete, readable source with brief comments."""
 
-GENERATE = """Return one JSON object with keys message, language, source, title, tests and
-remember. message is the Markdown explanation. For runnable Python use language python
+GENERATE = """Return one JSON object with keys message, language, source, title, tests,
+topic, flashcards and remember. message is the Markdown explanation. For runnable Python use language python
 and a complete source string. For requests to run another language use language
 unsupported, empty source, and the exact message: Only Python code can be executed at
 the moment. For conversational questions use language text, empty source and tests [].
@@ -64,6 +71,16 @@ from the problem, listed first), normal, edge or stress; input is the exact stan
 input text with lines separated by \\n; expected is the exact expected output, or "" if
 you are not certain; why says in one line what the case checks. Include at least two
 edge cases. The first case is loaded into the Input box.
+
+topic records what this turn is about in the learner's study log: {"id", "name",
+"subject"}. id is the id of the matching topic in learner_plan.topics, or "" when none
+matches; name is a short, specific topic name such as "Two pointers" or "Chain rule";
+subject is the broad subject such as "DSA" or "Calculus". Use empty strings for small
+talk.
+
+flashcards lists 0 to 3 cards {"front", "back"} for durable ideas taught in this answer
+(a definition, the key step of a method, a complexity, an edge case to remember). front
+is a question; back is the short answer. Use [] for small talk or a quick code fix.
 
 remember is a list of at most 3 short, durable facts the learner explicitly stated about
 themselves (goal, deadline, level, preferred language or explanation style), written in
@@ -80,3 +97,31 @@ then trace each failing case. Expected outputs were written by the tutor, so whe
 disagrees with a correct-looking trace, say the expectation may be wrong. Distinguish
 successful completion from passing tests. End What to try next with one more edge case
 worth trying and why. Follow the requested style for depth."""
+
+PLAN = """Build a study roadmap for the learner. Return one JSON object with keys title,
+summary, tips and modules. title is a short name for the plan. summary is 2 to 4
+sentences of Markdown on the approach and pacing. tips lists up to 4 short study tips
+for this learner. modules lists 2 to 10 modules in learning order, each
+{"title", "topics"}; each module has 2 to 10 topics {"title", "minutes", "why", "kind"}:
+title is a specific topic (for example "Two pointers on sorted arrays"), minutes is the
+study time it needs at the learner's level (15 to 300), why says in one line what it
+unlocks, and kind is learn (new ideas), practice (solving problems) or project.
+The total minutes should fill about 80 percent of available_minutes, leaving room for
+revision; when available_minutes is 0 the goal is open-ended, so plan about four weeks.
+If a syllabus or an image of one is given, cover it in its order and do not invent
+unrelated topics. Order topics so each builds on earlier ones, and put practice after
+the ideas it uses."""
+
+QUIZ = """Write a short revision quiz. Return one JSON object {"questions": [...]}. Write
+count questions for each topic in topics; each question is {"topic", "question",
+"choices", "answer", "explain"}: topic is the topic's title exactly as given; question
+tests understanding or an edge case, not trivia; choices has exactly 4 options; answer
+is the 0-based index of the correct choice; explain says in one or two sentences why it
+is right (Markdown, `code` for code). Use the topic's notes when given."""
+
+GUIDE = """Write a study guide for one topic from the learner's own sources. Return one
+JSON object {"summary", "questions"}: summary is Markdown (### headings, bullet lists,
+key formulas in LaTeX) covering the main ideas in the sources in at most 400 words,
+citing (Source: title) where useful; questions lists 5 questions the learner should be
+able to answer after studying. Use only the sources; if they are thin, say what is
+missing."""

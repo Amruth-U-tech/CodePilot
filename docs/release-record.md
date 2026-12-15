@@ -1,6 +1,24 @@
 # CodePilot build report · 8 December 2026
 
-## Owner test feedback · 15 December 2026 (latest)
+## Study planner (P8) · 15 December 2026 (latest)
+
+**Owner decisions.** Approved the planner architecture: a browser database now and a cloud database later; fully automatic logging with full editing; build it completely; modular, easy-to-debug code. Blueprint section 15 records the design, owners and acceptance checks.
+
+| Area | Change | Paths |
+| --- | --- | --- |
+| Study store and rules | Dexie database, log with undoable automatic actions, rules (status, first revision, flashcards, Library, task ticks, morning re-plan), scheduler, FSRS wrapper, progress maths, plan summary, sources (chunking, MiniSearch, pdf.js), backup, reminders, planner REST client | extension/src/study/* |
+| Panel | Study strip (topic chip, streak, tasks, due, planner link), study clock, plan summary and source passages on each message, study.signal handling, Save to Library, Save excerpt to topic; Run all cases moved to a shared module | extension/src/conversation.tsx, today-strip.tsx, suite.ts, workspace.tsx |
+| Planner tab | Shell, wizard, Today, Roadmap, Board, Calendar, Topic, Revise, Log, Dashboard, Library, Settings, charts, sandbox runner, AI button | extension/planner.html, extension/src/planner/* |
+| Service worker | Daily reminder, hourly badge, new-day re-plan | extension/src/background.ts, manifest.json (1.2.0: alarms, notifications, unlimitedStorage, icons) |
+| Backend | Answers carry topic and flashcards (study.signal); plan summary reaches the tutor; POST plan / quiz / guide with quota and own keys; LaTeX backslashes a model forgot to escape are repaired before parsing; a stream that ends early is followed by the full answer under a clear note | backend/app/study.py, study_routes.py, tools.py, agent.py, prompts.py, routes.py, main.py |
+| Contract | turn.submit.plan; study.signal | contracts/events.v1.json |
+| Packaging | Icons (scripts/make-icons.mjs); the licence copier skips optional platform packages that are not installed | extension/public/icons, extension/scripts |
+
+**Bugs found and fixed while building.** (1) Revision skipped cards: a Next button from an earlier render (double click or a card still fading out) advanced past unrated cards; the live position now decides and cards switch at once. (2) A card could be rated twice by a double key press or click. (3) The goal-delete query needed an index on sources.goalId. (4) The fixture server read its samples with the Windows code page ("·" became "Â·"). (5) A topic signal could arrive before the question it belongs to was logged; log writes now run in order. (6) Live Gemini sometimes ends a stream early and sometimes writes LaTeX with single backslashes; both now recover without a confusing reply.
+
+**Checks.** Backend `pytest`: 37 passed, 5 skipped (live). New: test_study.py (planner models, available minutes, endpoints with session, quota and no echo, retry, study.signal, contract bounds) and two agent tests (LaTeX escapes, cut-off stream). Extension unit: 34 passed (new study.test.ts: dates, scheduler, re-plan, FSRS, mastery, streak, on-track, queue, topic resolution, rules with undo, Library cap, flashcards, tasks, log editing, reviews, goal creation and deletion, summary limits, chat bridge, sources, reminders, backup). Playwright: 10 passed, including planner.spec.ts (wizard with AI roadmap, chat logged automatically, topic sources and guide, revision of all four card kinds with a rating change, Undo, dashboard, calendar, backup export and merge, dark theme). Live with Gemini (3 runs): roadmap and quiz; a chat answer named the plan's topic id, returned edge-case tests and flashcards.
+
+## Owner test feedback · 15 December 2026
 
 **Owner decisions.** After testing the prototype locally the owner asked for: no shaking while typing; Enter to send; sending an extracted problem or a screenshot without typing; the assistant supplying input and edge-case test cases and teaching how to read input (case and edge-case thinking for every subject); and an index of the 3 newest sandboxes per chat so earlier code can be reopened without spending credits (the 4th expires the 1st). Chats stay independent (no cross-chat context). Python still runs only after the learner's Run or Run all cases gesture.
 

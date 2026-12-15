@@ -9,11 +9,19 @@ import {digest,execute,stop} from './sandbox/controller'
 import {addMemories,saveMemory,saveSettings} from './settings'
 import type {Memory,Settings,Style} from './settings'
 import {SettingsPanel} from './settings-panel'
-import {activeCard,compactHistory,event,fresh,index,liveIds,persist,remember,seal,suiteReport,touch,trim,uid,verdict} from './store'
-import type {Card,CaseResult,Chat,Run,State,Turn} from './store'
+import {activeCard,compactHistory,event,fresh,index,liveIds,persist,remember,seal,touch,trim,uid} from './store'
+import type {Card,Chat,Run,State,Turn} from './store'
+import {runCases} from './suite'
 import {Expired,Workspace,Progress} from './workspace'
+import * as study from './study/chat-bridge'
+import {replanIfNeeded,keepSandbox} from './study/rules'
+import {addSource,fitContext,grounding,searchSources} from './study/sources'
+import {loadSummary} from './study/summary'
+import {TodayStrip} from './today-strip'
 
 const CHAT_LIMIT=50
+/** Study time is counted in half-minute steps while the panel is visible and in use. */
+const TICK_MS=30_000,IDLE_MS=120_000
 const when=(ts?:number)=>ts?new Date(ts).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}):''
 /** The sandbox's name in the index bar: the AI's title, else the question that produced it. */
 function labelOf(chat:Chat,c:Card){
@@ -51,6 +59,9 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
   const saving=useRef(false)
   const pendingSave=useRef<State|null>(null)
   const picker=useRef<HTMLInputElement>(null)
+  const sending=useRef(false)
+  const lastActive=useRef(0)
+  const answered=useRef(new Set<string>())
   const live=useRef({settings,memory})
   live.current={settings,memory}
   const chat=state.chats.find(c=>c.id===state.current)!
@@ -100,7 +111,9 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     finally{opening.current=false}
   }
   function receive(p:Packet){
+    const isNew=!!p.seq&&p.seq>chat.seq
     event(chat,p)
+    if(isNew)followStudy(p)
     if(p.type==='memory.saved'&&live.current.settings.memoryOn&&Array.isArray(p.payload.items)){
       const next=addMemories(live.current.memory,p.payload.items)
       if(next.length!==live.current.memory.length){
@@ -110,6 +123,26 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     }
     save()
   }
+  /** Chat events that feed the study log (topic, flashcards, answers). */
+  function followStudy(p:Packet){
+    if(p.type==='study.signal')void study.signal(chat,p.turn_id,p.payload).then(id=>{if(id&&id!==chat.topicId){chat.topicId=id;save()}})
+    if(p.type==='turn.done'){
+      const t=chat.turns.find(x=>x.id===p.turn_id)
+      if(t?.question&&!answered.current.has(t.id)){answered.current.add(t.id);void study.answered(chat,t)}
+    }
+  }
+  // Once a day: move unfinished planner tasks forward (no-op when switched off).
+  useEffect(()=>{void replanIfNeeded().catch(error=>console.error('CodePilot re-plan:',error))},[])
+  // Study clock: minutes count toward the chat's topic while the panel is visible and in use.
+  useEffect(()=>{
+    const active=()=>{lastActive.current=Date.now()}
+    const events=['keydown','pointerdown','wheel'] as const
+    for(const e of events)window.addEventListener(e,active,{passive:true,capture:true})
+    const timer=setInterval(()=>{
+      if(document.visibilityState==='visible'&&Date.now()-lastActive.current<IDLE_MS)void study.studied(chat,TICK_MS/60_000)
+    },TICK_MS)
+    return ()=>{clearInterval(timer);for(const e of events)window.removeEventListener(e,active,{capture:true})}
+  },[chat.id])
   useEffect(()=>{
     setAttachment(null);setPicture(null);setAsk('');setPairing(false)
     if(!chat.session){
@@ -154,25 +187,36 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     }
   }
   function changeMemory(next:Memory[]){setMemory(next);void saveMemory(next)}
-  function submit(question:string,kind:string,source:string,evidence='',context='',image:Picture|null=null){
-    if(!chat.session||!client.current)return
+  /**
+   * Send a turn. It carries the plan summary (when sharing is on) and, for a chat with a topic,
+   * the best-matching passages from that topic's sources.
+   */
+  async function submit(question:string,kind:string,source:string,evidence='',context='',image:Picture|null=null){
+    const transport=client.current,session=chat.session
+    if(!session||!transport||sending.current)return
+    sending.current=true
     try{
       const turn:Turn={id:uid(),question,answer:'',error:'',explanation:''}
       if(context)turn.context=context
       if(image)turn.image=image.thumb
-      const p=packet(chat.session.session_id,turn.id,'turn.submit',{text:question,context,source,mode:kind,evidence,style,
-        history:compactHistory(chat),memory:settings.memoryOn?memory.map(m=>m.text):[],...(image?{image:image.data}:{})})
-      client.current.send(p);chat.outbox=p
+      const plan=await loadSummary(chat.topicId??'').catch(()=>null)
+      const hits=chat.topicId&&kind!=='review'?await searchSources(chat.topicId,`${question} ${context.slice(0,300)}`).catch(()=>[]):[]
+      if(client.current!==transport)return
+      const p=packet(session.session_id,turn.id,'turn.submit',{text:question,context:fitContext(context,grounding(hits)),source,mode:kind,evidence,style,
+        history:compactHistory(chat),memory:settings.memoryOn?memory.map(m=>m.text):[],...(image?{image:image.data}:{}),...(plan?{plan}:{})})
+      transport.send(p);chat.outbox=p
       chat.turns.push(turn)
       chat.updated=Date.now()
       if(chat.title==='New chat'||chat.title==='New workspace')chat.title=question.slice(0,48)
       save();setAsk('');setAttachment(null);setPicture(null);setNotice('')
+      void study.asked(chat,turn)
     }catch(e){setNotice(String(e))}
+    finally{sending.current=false}
   }
   function send(){
     if(busy||!connected||!ready)return
     const context=(attachment??'').trim()
-    submit(ask.trim()||defaultQuestion(mode,!!picture),mode,activeCard(chat)?.source??'','',context,picture)
+    void submit(ask.trim()||defaultQuestion(mode,!!picture),mode,activeCard(chat)?.source??'','',context,picture)
   }
   async function addPicture(file:Blob|null){
     if(!file)return
@@ -185,8 +229,10 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
       const snapshot={source,stdin,revision,id:uid(),digest:await digest(source)}
       c.pendingRun=snapshot;seal(c);save()
       const result=await execute(source,stdin,(state,stdout,stderr)=>setProgress({id:c.id,state,stdout,stderr}))
-      remember(c,{...result,...snapshot})
+      const done={...result,...snapshot}
+      remember(c,done)
       delete c.pendingRun
+      void study.ran(chat,c,done)
       chat.updated=Date.now()
       save()
     }catch(e){delete c.pendingRun;save();setNotice(String(e))}finally{setProgress(null)}
@@ -200,17 +246,10 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     try{
       const snapshot={source,stdin:'',revision,id:uid(),digest:await digest(source)}
       c.pendingRun=snapshot;seal(c);save()
-      const results:CaseResult[]=[]
-      let total=0
-      for(const [i,k] of cases.entries()){
-        const r=await execute(source,k.input,(state,stdout,stderr)=>setProgress({id:c.id,state:`Case ${i+1} of ${cases.length} · ${state}`,stdout,stderr}))
-        total+=r.duration_ms
-        results.push({name:k.name,kind:k.kind,input:k.input,expected:k.expected,status:r.status,
-          stdout:r.stdout.slice(0,8000),stderr:r.stderr.slice(-4000),passed:verdict(r.status,r.stdout,k.expected)})
-        if(r.status==='cancelled')break
-      }
-      remember(c,{...suiteReport(results),duration_ms:total,cases:results,...snapshot})
+      const done={...await runCases(source,cases,(state,stdout,stderr)=>setProgress({id:c.id,state,stdout,stderr})),...snapshot}
+      remember(c,done)
       delete c.pendingRun
+      void study.casesRan(chat,c,done)
       chat.updated=Date.now()
       save()
     }catch(e){delete c.pendingRun;save();setNotice(String(e))}finally{setProgress(null)}
@@ -224,7 +263,7 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
         client.current.send(p);chat.outbox=p;t.done=false;delete t.request;save()
       }else{
         const evidence=JSON.stringify({status:r.status,revision:r.revision,stdin:r.stdin,stdout:r.stdout,stderr:r.stderr}).slice(0,65536)
-        submit('Explain run from revision '+r.revision,'review',r.source,evidence)
+        void submit('Explain run from revision '+r.revision,'review',r.source,evidence)
       }
     }catch(e){setNotice(String(e))}
   }
@@ -242,6 +281,26 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     })
   }
   function reopen(c:Card){index(chat,c);jump(c.id)}
+  /** The learner picked the chat's topic (it sticks), or went back to automatic. */
+  function chooseTopic(id:string){
+    chat.topicId=id||undefined;chat.topicLocked=!!id
+    if(id)void study.retag(chat,id)
+    save()
+  }
+  /** Keep a sandbox in the topic's Library (it never expires). */
+  async function pin(c:Card){
+    if(!chat.topicId)return
+    const suite=c.runs.filter(r=>r.cases&&r.revision===c.revision).at(-1)
+    const passed=suite?.cases?.filter(x=>x.passed).length??0
+    const item=await keepSandbox(chat.topicId,{title:c.title??'',source:c.source,stdin:c.stdin,tests:c.tests??[],chatId:chat.id,passed,total:suite?.cases?.length??0})
+      .catch(()=>null)
+    setNotice(item?'Saved to the Library in your planner.':'Could not save this sandbox.')
+  }
+  async function saveExcerpt(){
+    if(!chat.topicId||!attachment?.trim())return
+    try{await addSource(chat.topicId,'Page excerpt · '+new Date().toLocaleDateString(),'page',attachment);setNotice('Saved to this topic\'s sources.')}
+    catch(e){setNotice(String(e).replace(/^Error: /,''))}
+  }
   const chats=[...state.chats].sort((a,b)=>(b.updated??0)-(a.updated??0)).filter(c=>c.title.toLowerCase().includes(query.trim().toLowerCase()))
   const sandboxes=liveIds(chat).map(id=>chat.turns.find(t=>t.card?.id===id)?.card).filter((c):c is Card=>!!c)
   const current=activeCard(chat)
@@ -251,6 +310,7 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
   <nav><button aria-label="Chat history" onClick={()=>setPanel(panel==='history'?'chat':'history')}>Chats</button>
     <select aria-label="Conversation" value={chat.id} onChange={e=>switchTo(e.target.value)}>{state.chats.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}</select>
     <button onClick={create}>New</button><button aria-label="Settings" title="Settings" onClick={()=>setPanel(panel==='settings'?'chat':'settings')}>⚙</button></nav>
+  {panel==='chat'&&<TodayStrip topicId={chat.topicId} locked={chat.topicLocked} onTopic={chooseTopic}/>}
   {panel==='chat'&&sandboxes.length>0&&<div className="sandboxes" role="toolbar" aria-label="Sandboxes in this chat">
     <small title="The 3 newest sandboxes in this chat. Click one to go back to it.">Sandboxes</small>
     {sandboxes.map((c,i)=>{const name=labelOf(chat,c);return <button key={c.id} aria-pressed={current?.id===c.id} title={'Go back to '+name}
@@ -270,6 +330,7 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
     {t.answer&&<div className="answer"><Markdown text={t.answer} final={final}/></div>}
     {c&&(c.expired?<Expired key={c.id} card={c} label={labelOf(chat,c)} reopen={()=>reopen(c)} notice={setNotice}/>
       :<Workspace key={c.id} card={c} label={labelOf(chat,c)} save={save} touch={()=>touch(chat,c)} run={()=>run(t)} runAll={()=>runAll(t)} stop={stop}
+        pin={chat.topicId&&c.source.trim()?()=>void pin(c):undefined}
         review={r=>review(t,r)} progress={progress} connected={connected&&!busy} notice={setNotice}/>)}
     {t.explanation&&<div className="explanation"><h2>Explanation</h2><Markdown text={t.explanation} final={final}/></div>}
     {t.error&&<p role="alert" className="err">{t.error}</p>}
@@ -282,7 +343,8 @@ export function Conversation({initial,initialSettings,initialMemory}:{initial:St
   {notice&&<p className="notice" role="status">{notice}</p>}
   {picture&&<figure className="attach-shot"><img src={picture.thumb} alt="Screenshot to send"/><figcaption>Screenshot · sent with your next message
     <button type="button" aria-label="Remove screenshot" onClick={()=>setPicture(null)}>Remove</button></figcaption></figure>}
-  {attachment!==null&&<div><label htmlFor="excerpt">{attachment.trim()?'Attachment preview':'Paste an excerpt'}</label><textarea id="excerpt" value={attachment} maxLength={8192} onChange={e=>setAttachment(e.target.value)}/><small>Included with the next message to the AI provider.</small><button onClick={()=>setAttachment(null)}>Remove</button></div>}
+  {attachment!==null&&<div><label htmlFor="excerpt">{attachment.trim()?'Attachment preview':'Paste an excerpt'}</label><textarea id="excerpt" value={attachment} maxLength={8192} onChange={e=>setAttachment(e.target.value)}/><small>Included with the next message to the AI provider.</small><button onClick={()=>setAttachment(null)}>Remove</button>
+    {chat.topicId&&attachment.trim()&&<button onClick={()=>void saveExcerpt()}>Save to topic</button>}</div>}
   <form onSubmit={e=>{e.preventDefault();send()}}>
   <label className="sr" htmlFor="ask">Message</label><textarea id="ask" placeholder="Ask anything, or paste a screenshot (Enter sends, Shift+Enter adds a line)" value={ask} onChange={e=>setAsk(e.target.value)} maxLength={8192}
     onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/>

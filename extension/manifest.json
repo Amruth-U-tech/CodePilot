@@ -1,13 +1,22 @@
 {
   "manifest_version": 3,
   "name": "CodePilot AI",
-  "version": "1.1.0",
-  "description": "An AI coding tutor beside your lesson: runnable Python, explanations with maths and diagrams, and memory.",
+  "version": "1.2.0",
+  "description": "An AI tutor and study planner beside your lesson: runnable Python, test cases, roadmaps, an automatic study log and spaced revision.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "permissions": [
     "sidePanel",
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "alarms",
+    "notifications",
+    "unlimitedStorage"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
@@ -18,7 +27,12 @@
     "type": "module"
   },
   "action": {
-    "default_title": "Open CodePilot"
+    "default_title": "Open CodePilot",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png"
+    }
   },
   "side_panel": {
     "default_path": "panel.html"

@@ -7,6 +7,7 @@ from . import config
 from .config import MODEL, ORIGIN
 from .model import BYOK, server_configured
 from .routes import router
+from .study_routes import router as study_router
 from .sessions import purge, registry
 
 @asynccontextmanager
@@ -27,6 +28,7 @@ async def lifespan(app):
 
 app = FastAPI(title="CodePilot", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(router)
+app.include_router(study_router)
 app.add_middleware(CORSMiddleware,allow_origins=[ORIGIN],allow_methods=["GET","POST","DELETE"],allow_headers=["Authorization","Content-Type"])
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.allowed_hosts())
 

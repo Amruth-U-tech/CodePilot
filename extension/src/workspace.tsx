@@ -4,9 +4,14 @@ import {python} from '@codemirror/lang-python'
 import type {Card,Run} from './store'
 import {applyProposal,changeSource,summary} from './store'
 export interface Progress {id:string;state:string;stdout:string;stderr:string}
-interface Props {card:Card;label:string;save:()=>void;touch:()=>void;run:()=>void;runAll:()=>void;stop:()=>void;review:(r:Run)=>void;progress:Progress|null;connected:boolean;notice:(s:string)=>void}
+interface Props {card:Card;label:string;save:()=>void;touch:()=>void;run:()=>void;runAll:()=>void;stop:()=>void
+  /** Absent outside a chat (the planner's Library): no Explain this run. */
+  review?:(r:Run)=>void
+  /** Save to the topic's Library; absent when the chat has no topic. */
+  pin?:()=>void
+  progress:Progress|null;connected:boolean;notice:(s:string)=>void}
 const copy=(text:string,notice:(s:string)=>void)=>navigator.clipboard.writeText(text).then(()=>notice('Code copied.'),()=>notice('Copy unavailable. Select the code to copy it.'))
-export function Workspace({card:c,label,save,touch,run,runAll,stop,review,progress,connected,notice}:Props){
+export function Workspace({card:c,label,save,touch,run,runAll,stop,review,pin,progress,connected,notice}:Props){
   const host=useRef<HTMLDivElement>(null)
   const editor=useRef<EditorView|null>(null)
   const edited=useRef(touch)
@@ -39,7 +44,7 @@ export function Workspace({card:c,label,save,touch,run,runAll,stop,review,progre
   return <section className="workspace" id={'sandbox-'+c.id} aria-label={'Sandbox '+label}>
     <header className="filebar"><strong>solution.py</strong>{c.title&&<span className="title" title={c.title}>{c.title}</span>}<span className="lang">Python</span>
     <button className="primary" onClick={()=>{setSelected('');touch();active?stop():run()}} disabled={!!progress&&!active}>{active?'Stop':'Run'}</button>
-    <button onClick={()=>copy(c.source,notice)}>Copy</button></header>
+    <button onClick={()=>copy(c.source,notice)}>Copy</button>{pin&&<button title="Keep this sandbox in the planner's Library" onClick={pin}>Save</button>}</header>
     <div className="editor" ref={host}/>
     {c.proposal!==undefined&&<aside>A revised solution is available. <button onClick={()=>{applyProposal(c);save()}}>Apply revision</button> <button onClick={()=>{delete c.proposal;delete c.proposalTests;save()}}>Keep draft</button></aside>}
     <label className="field">Input <small>stdin</small><textarea aria-label="Input" value={c.stdin} onChange={e=>{c.stdin=e.target.value;save()}} placeholder="Optional, one line per input"/></label>
@@ -60,7 +65,7 @@ export function Workspace({card:c,label,save,touch,run,runAll,stop,review,progre
     {(latest||active)&&<><small>stdout</small><pre aria-label="Standard output">{active?progress!.stdout:latest?.stdout}</pre>
     {(active?progress!.stderr:latest?.stderr)&&<><small>stderr</small><pre className="err" aria-label="Standard error">{active?progress!.stderr:latest?.stderr}</pre></>}</>}
     {latest&&!active&&!latest.cases&&<details><summary>Executed source and input</summary><pre>{latest.source}</pre><small>stdin</small><pre>{latest.stdin}</pre></details>}
-    {latest&&!active&&<button disabled={!connected} onClick={()=>review(latest)}>Explain this run</button>}</div>
+    {latest&&!active&&review&&<button disabled={!connected} onClick={()=>review(latest)}>Explain this run</button>}</div>
   </section>
 }
 
